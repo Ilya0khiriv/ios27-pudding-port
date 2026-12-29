@@ -118,7 +118,7 @@ index 40703c6..f395045 100644
  void
  hakios_dd_off(void)
 diff --git a/drivers/iokit/MiniIOMobileFramebuffer.cpp b/drivers/iokit/MiniIOMobileFramebuffer.cpp
-index 8b37620..f0d2104 100644
+index 8b37620..6b0efe2 100644
 --- a/drivers/iokit/MiniIOMobileFramebuffer.cpp
 +++ b/drivers/iokit/MiniIOMobileFramebuffer.cpp
 @@ -188,8 +188,11 @@ static TUNABLE(uint32_t, gDoubleBuffer, "fb_double", 0);
@@ -134,7 +134,38 @@ index 8b37620..f0d2104 100644
  /*
   * Boot-arg fb_neon=0: a pixel at a time, as before (popsicle, 2026-11-25). fb_one=0: with fb_double=1, the copy to the panel's
   * memory after the whole frame is drawn, as before; by default, when one layer covers the panel and no readout is waited
-@@ -558,6 +561,7 @@ public:
+@@ -270,6 +273,8 @@ bindDrawer(unsigned index, const char * who)
+ }
+ #define SWAP_QUEUE              2                       /* frames that may wait for the panel at most (fb_queue) */
+ static TUNABLE(uint32_t, gQueue, "fb_queue", 2);
++/* (12-30) fb_late=1: the swap is given back one frame late (when the display leaves its surface) and two may wait */
++static TUNABLE(uint32_t, gLate, "fb_late", 0);
+ static inline unsigned
+ swapQueue(void)
+ {
+@@ -279,6 +284,9 @@ swapQueue(void)
+ 	 * after it -- a second of flicker at every animation (dd3, opening apps, the lock screen). Copied, that surface had been
+ 	 * read long before. With one waiting, the surface it draws into next was replaced on the panel before its swap was given.
+ 	 */
++	if (gLate) {
++		return 2;       /* (12-30) fb_late: the swap is given back one frame late (swapGiveBack), so two may wait */
++	}
+ 	if (gDirect) {
+ 		return 1;
+ 	}
+@@ -520,6 +528,11 @@ public:
+ 	uint8_t         fSwap[SWAP_QUEUE][SWAP_SIZE];   /* the swaps on their way to the panel (fb_queue), from fSwapFirst on */
+ 	MiniIOSurface * fSwapSurfaces[SWAP_QUEUE][SWAP_LAYERS]; /* ... their surfaces, held from SwapEnd on: their maker may let go of them */
+ 	unsigned        fSwapFirst, fSwapsWaiting;
++	unsigned        fSwapTail;              /* (12-30) the oldest swap not given back yet: where the queue starts */
++	unsigned        fSwapsReady;            /* (12-30) enqueued and not yet taken by the presenter */
++	unsigned        fShowSlot;              /* (12-30) the slot the presenter is showing */
++	unsigned        fPendingSlot;           /* (12-30, fb_late) shown before the one in show: given back after it */
++	bool            fPending;               /* (12-30, fb_late) a swap waits for the frame after it to be shown */
+ 	struct {
+ 		MiniIOSurface * surface;                /* held; NULL: the layer is empty */
+ 		uint32_t        sid, enabled;
+@@ -558,6 +571,7 @@ public:
  	/* how the display is doing: frames and time spent drawing them here since fStatSince */
  	uint32_t        fStatFrames;
  	uint64_t        fStatSince, fStatDrawing;
@@ -142,21 +173,100 @@ index 8b37620..f0d2104 100644
  	/* ... and how evenly: the time from each frame to the next, counted by the millisecond (the last count: longer) */
  	uint64_t        fLastFrame;
  	uint32_t        fFrameTimes[FRAME_TIMES + 1], fFramePauses, fFrameLongest;
-@@ -2439,10 +2443,13 @@ IOMobileFramebuffer::presenter(void)
+@@ -602,6 +616,7 @@ public:
+ 	MiniIOSurface * defaultSurface(void);
+ 	void present(const uint8_t * swap);
+ 	void show(const uint8_t * swap, MiniIOSurface ** surfaces);
++	void swapGiveBack(void);
+ 	void presenter(void);
+ 	static void presenterMain(void * self, wait_result_t result);
+ 	void reportFrameTimes(void);
+@@ -2399,7 +2414,7 @@ IOMobileFramebuffer::present(const uint8_t * swap)
+ 			return;
+ 		}
+ 	}
+-	unsigned slot = (fSwapFirst + fSwapsWaiting) % SWAP_QUEUE;
++	unsigned slot = (fSwapTail + fSwapsWaiting) % SWAP_QUEUE;
+ 
+ 	memcpy(fSwap[slot], swap, SWAP_SIZE);
+ 	for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
+@@ -2417,6 +2432,7 @@ IOMobileFramebuffer::present(const uint8_t * swap)
+ 		fSwapSurfaces[slot][layer] = sid != 0 ? MiniIOSurfaceCopy(sid) : NULL;
+ 	}
+ 	fSwapsWaiting++;
++	fSwapsReady++;
+ 	IOLockWakeup(fSwapLock, fSwap, true);
+ 	IOLockUnlock(fSwapLock);
+ 	/* (out of the lock: the last hold frees the surface) */
+@@ -2425,6 +2441,31 @@ IOMobileFramebuffer::present(const uint8_t * swap)
+ 	}
+ }
+ 
++/*
++ * (12-30, fb_late) The frame's turn is over: the swap is given back here, or with fb_late the one shown before it
++ * (its surface the display left when this frame was taken), this one given back when the frame after it is shown.
++ * Given back any earlier, the window server would draw into the surface the display still reads (dd4).
++ */
++void
++IOMobileFramebuffer::swapGiveBack(void)
++{
++	IOLockLock(fSwapLock);
++	if (gLate) {
++		if (fPending) {
++			fSwapTail = (fPendingSlot + 1) % SWAP_QUEUE;
++			fSwapsWaiting--;
++			IOLockWakeup(fSwapLock, &fSwapsWaiting, true);
++		}
++		fPendingSlot = fShowSlot;
++		fPending = true;
++	} else {
++		fSwapTail = (fShowSlot + 1) % SWAP_QUEUE;
++		fSwapsWaiting--;
++		IOLockWakeup(fSwapLock, &fSwapsWaiting, true);
++	}
++	IOLockUnlock(fSwapLock);
++}
++
+ void
+ IOMobileFramebuffer::presenterMain(void * self, wait_result_t result __unused)
+ {
+@@ -2439,12 +2480,18 @@ IOMobileFramebuffer::presenter(void)
  	bool bound = false;
  
  	for (;;) {
 +		uint64_t waitBegan = mach_absolute_time();
 +
  		IOLockLock(fSwapLock);
- 		while (fSwapsWaiting == 0) {
+-		while (fSwapsWaiting == 0) {
++		while (fSwapsReady == 0) {
  			IOLockSleep(fSwapLock, fSwap, THREAD_UNINT);
  		}
+-		memcpy(swap, fSwap[fSwapFirst], SWAP_SIZE);
+-		memcpy(surfaces, fSwapSurfaces[fSwapFirst], sizeof(surfaces));
 +		fStatIdle += mach_absolute_time() - waitBegan;
- 		memcpy(swap, fSwap[fSwapFirst], SWAP_SIZE);
- 		memcpy(surfaces, fSwapSurfaces[fSwapFirst], sizeof(surfaces));
++		fShowSlot = fSwapFirst;
++		fSwapFirst = (fSwapFirst + 1) % SWAP_QUEUE;
++		fSwapsReady--;
++		memcpy(swap, fSwap[fShowSlot], SWAP_SIZE);
++		memcpy(surfaces, fSwapSurfaces[fShowSlot], sizeof(surfaces));
  		IOLockUnlock(fSwapLock);
-@@ -2639,7 +2646,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 		if (!bound) {
+ 			bound = true;           /* (at the first frame: every core is up by then) */
+@@ -2516,12 +2563,8 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 			}
+ 			fStatWaiting += mach_absolute_time() - began;
+ 			/* nothing of it is read: only its queue slot is given back (the presenter drops its surfaces) */
+-			IOLockLock(fSwapLock);
+-			fSwapFirst = (fSwapFirst + 1) % SWAP_QUEUE;
+-			fSwapsWaiting--;
++			swapGiveBack();
+ 			fStatLost++;
+-			IOLockWakeup(fSwapLock, &fSwapsWaiting, true);
+-			IOLockUnlock(fSwapLock);
+ 			return;
+ 		}
+ 	}
+@@ -2639,7 +2682,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
  					}
  					__asm__ volatile ("dsb sy" ::: "memory");
  				}
@@ -165,7 +275,7 @@ index 8b37620..f0d2104 100644
  				if (direct) {
  					mirrorOffer(held);      /* (12-09) the rear mirror */
  				}
-@@ -2780,7 +2787,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+@@ -2780,7 +2823,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
  		if (s == NULL) {
  			continue;
  		}
@@ -174,7 +284,20 @@ index 8b37620..f0d2104 100644
  			/*
  			 * (popsicle 2026-12-07, direct display step 1) Whether the display could fetch this surface itself: its pixels'
  			 * physical address, row pitch, and in how many physically contiguous runs its bytes lie (the display's source pipe
-@@ -2947,6 +2954,10 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+@@ -2900,11 +2943,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 	 * Only now is the frame in the panel's memory: the swap after it may be handed over. Given back any
+ 	 * earlier, the window server would draw a frame more ahead of the panel than fb_queue says.
+ 	 */
+-	IOLockLock(fSwapLock);
+-	fSwapFirst = (fSwapFirst + 1) % SWAP_QUEUE;
+-	fSwapsWaiting--;
+-	IOLockWakeup(fSwapLock, &fSwapsWaiting, true);
+-	IOLockUnlock(fSwapLock);
++	swapGiveBack();
+ 	drawn = mach_absolute_time();
+ 	fStatCopying += drawn - composed;
+ 	if (recorded != NULL) {
+@@ -2947,6 +2986,10 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
  		IOLog("MiniIOMobileFramebuffer: %u swaps came before the GPU work of their surface, %u of them shown without it; "
  		    "%u read by the display itself (fb_direct)\n", fStatStale, fStatStaleShown, fStatDirect);
  		fStatDirect = 0;

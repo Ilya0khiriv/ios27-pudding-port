@@ -196,3 +196,17 @@ and from our own experiments on the phone. Links to the sources are in `PORTING-
   `fb_queue=2` (new boot arg e.g. `fb_late=1`) — commit+GPU of N+1 overlap N's display. Early return before the
   flush wait is unsafe (dd4 flicker). `fb_frameinfo=1` is a worthwhile one-boot diagnostic (CA's assumed vs actual
   latch phase; `tl: fi` lines with touch_lat=1).
+
+## fb_late=1 (delayed swap return + queue 2) — implemented, default off (2026-12-30)
+
+- Arena's structural lever for the W≈P straddle: with `fb_late=1` the swap is given back one frame late — at the end
+  of show(N+1) (the moment the DPU leaves N's surface) instead of at its own latch — and `swapQueue()` returns 2.
+  Then CA can commit N+1 while N is displayed, the GPU finishes during the latch wait, and the presenter only does
+  its ~0.55 ms + latch residual -> phase-locks at 120 Hz even with W > P. (Early return before the flush wait is the
+  dd4 flicker; the one-frame-late return restores the dd2 invariant.)
+- Code (kernel/dd-map-cache.patch, MiniIOMobileFramebuffer.cpp): `gLate` TUNABLE "fb_late" (0); `swapGiveBack()` —
+  non-late: fSwapTail = (fShowSlot+1)%2, fSwapsWaiting--; late: returns fPendingSlot (the previously shown swap)
+  and makes the current one pending; presenter pops by `fSwapsReady` and advances `fSwapFirst` at the pop; the
+  enqueue slot is `(fSwapTail + fSwapsWaiting) % SWAP_QUEUE`; the lost-frame path calls swapGiveBack() too.
+- Compiles (kernel mach.ufs-root-14116f7dc742). NOT in the pushed boot_b d4f8a420 (which is kernel 734f79fe with
+  fb_late absent) — flip it on only after the d4f8a420 diagnostics show the commit tail is the binding constraint.
