@@ -1,0 +1,96 @@
+diff --git a/devices/pudding/board.dts b/devices/pudding/board.dts
+index e394444..05cacbc 100644
+--- a/devices/pudding/board.dts
++++ b/devices/pudding/board.dts
+@@ -30,9 +30,14 @@
+ 		io-supply = "L4I_E0";
+ 		coordinates = <1220 2656>;
+ 	};
++	// Thermal limiter floors (thermal.c): the cores' rows never go below these.
++	thermal {
++		floor-mhz = <1000 1000>;
++	};
+ 	// Reserved splash base only. Actual GOP mode is not observed until UEFI.
+ 	loader {
+ 		fb-base = <0xfc800000>;
++		dsu-darwin = <2042368>;
+ 	};
+ 	// Intentionally no storage, DSU, UEFI or boot stanza until native validation.
+ };
+diff --git a/devices/pudding/soc.dtsi b/devices/pudding/soc.dtsi
+index cae775f..19059f2 100644
+--- a/devices/pudding/soc.dtsi
++++ b/devices/pudding/soc.dtsi
+@@ -22,6 +22,16 @@
+ 		gcc = <0x00100000>;
+ 		dispcc = <0x09ba2000>;
+ 	};
++	// SCMI performance protocol (the cores' speed levels; used with scmi_perf=2 and by the thermal limiter).
++	scmi-perf {
++		shmem = <0x81f08100>;
++		mailbox = <0x19980000>;
++		doorbell = <0x104>;
++	};
++	// Temperature sensors for the thermal limiter (drivers/board/thermal.c): the TSENS controllers.
++	thermal {
++		tsens = <0x0c229000 0x0c22a000 0x0c22b000 0x0c22c000 0x0c22d000 0x0c22e000 0x0c22f000>;
++	};
+ 	// The TLMM register block starts at 0xf000000; offset from the SM8850 pin driver.
+ 	pins {
+ 		tlmm = <0x0f100000>;
+diff --git a/dualboot_step4b_build_boot_b.sh b/dualboot_step4b_build_boot_b.sh
+index 2e44781..78d6824 100644
+--- a/dualboot_step4b_build_boot_b.sh
++++ b/dualboot_step4b_build_boot_b.sh
+@@ -57,13 +57,13 @@ echo "      identity seed saved in $SEED_FILE"
+ 
+ echo "[3/5] Packing HyperOS/iOS boot menu payload (TLMM 0x0f100000, Vol+ GPIO 101, autoboot boot_b, USB fallback)..."
+ python3 "$REF/arch/arm64/boot/mkpayload.py" -o "$WORK/payload-menu.bin" \
+-  "loader.efi=$LOADER_EFI" --menu 0f100000:101:0 --autoboot boot_b --usb
++  "loader.efi=$LOADER_EFI" --menu 0f100000:101:5 --autoboot boot_b --usb
+ 
+ python3 "$REF/tools/ios-hyper/mkbase.py" --mu "$MU" --fd "$FD" --dtb "$DTB" \
+   --payload "$WORK/payload-menu.bin" -o "$WORK/base-menu.img"
+ 
+ # Daily-driver boot_b cmdline (498 chars <= 500): v48 kernel (5GHz Wi-Fi) + 5G cellular + ADSP dual speakers + Brahma BT + AID8023 haptics + var_flash=ufs (loader_return_after defaults to 0)
+-CMDLINE="fb_direct=1 bootcpu=1 cpus=7 core0_doze=0 ufs=2 ufs_write=1 var_flash=ufs root_apfs=ufs_darwin untethered=1 gpu=1 gpu8_preempt=0 metal=1 metal_m2v=1 fb_double=1 backlight=2 backlight_dma=1 vbat=1 torch=3 park_small=0 gpu8_speed=10 m2v_tele=0 m2v_block=16 m2v_pools=96 buttons=1 touchscreen=1 scmi_perf=2 island=2622 nw=1 nw_pk=1 nw_pk_cc=0 cell=1 mpss_xo=1 modem_ipa_routes=16 adsp=1 spk=1 adsp_llcc=1 adsp_lnoc=1 adsp_xo=1 bt=2 battmgr=0 haptic=5 identity=$SEED launchd_unsecure_cache=1"
++CMDLINE="fb_direct=1 bootcpu=1 cpus=7 core0_doze=0 ufs=2 ufs_write=1 var_flash=ufs root_apfs=ufs_darwin untethered=1 gpu=1 gpu8_preempt=0 metal=1 metal_m2v=1 fb_double=1 backlight=2 backlight_dma=1 vbat=1 torch=3 park_small=0 gpu8_speed=10 m2v_block=16 m2v_pools=96 buttons=1 touchscreen=1 scmi_perf=2 island=2622 nw=1 nw_pk=1 nw_pk_cc=0 cell=1 mpss_xo=1 modem_ipa_routes=16 adsp=1 spk=1 adsp_llcc=1 adsp_lnoc=1 adsp_xo=1 bt=2 battmgr=0 haptic=5 identity=$SEED launchd_unsecure_cache=1 thermal=2"
+ echo "      cmdline length = ${#CMDLINE} chars"
+ [ "${#CMDLINE}" -le 500 ] || { echo "[ERROR] cmdline too long (${#CMDLINE} > 500)"; exit 1; }
+ 
+diff --git a/kernel_inputs.py b/kernel_inputs.py
+index 47b4f11..2bd02e7 100644
+--- a/kernel_inputs.py
++++ b/kernel_inputs.py
+@@ -16,7 +16,7 @@ SOURCES = {
+     'libdispatch': ('a641558f447659d90ad002ef0ee6f0212273fbfc','20f2d9a761c988d087becea80e8fbb1389554446f09d1854256b4e373dff33c9'),
+     'libpthread': ('a6c70ca0e544347a0377babf748f831577ec24f9','216360dcfdd7228294faeea6612aaa4967aa64a04dcbd06327d4408f26c38f7c'),
+     'bootstrap_cmds': ('f337e600741638896fb6056ce87c6479f74b89a3','aba7ae76ecfc18e895f6f40c39d2b0bdd330aa535bb8bf9703d08b13772be6d0')}
+-CCTOOLS_SHA = 'a72a7a577e2fbe2838b6b5e9c72034fa7d114af96f0e1d4b016f18730ce4056e'
++CCTOOLS_SHA = '9051e9d531de5e511f0fab40d925d625bc6efe7ed9dce821d179c09de9bc690b'
+ SDK_SHA = 'e3dfe99521e8587b1eb820c5d8e21fa3721e629c8fe61e9ea4a89315ae249190'
+ SDK = Path('/opt/work/xcode/sdk16/iPhoneOS16.5.sdk')
+ 
+@@ -66,7 +66,7 @@ def main():
+         stem = name+'-'+rev
+         extract(REFS/'kernel-sources'/(stem+'.tar.gz'),deps,digest,stem,rev)
+         (deps/name).symlink_to(stem, target_is_directory=True)
+-    extract(REFS/'iOSToolchain-x86_64-test-210562a.tar.xz',deps/'theos/toolchain',CCTOOLS_SHA,'linux/iphone')
++    extract(REFS/'iOSToolchain-aarch64-test-210562a.tar.xz',deps/'theos/toolchain',CCTOOLS_SHA,'linux/iphone')
+     extract(REFS/'mac26-kernel-headers.tar.xz',deps,SDK_SHA,'MacOSX26.5.sdk/System/Library/Frameworks/Kernel.framework')
+     require((deps/'MacOSX26.5.sdk/System/Library/Frameworks/Kernel.framework/Headers/DriverKit/OSObject.h').is_file(),'incomplete DriverKit')
+     tools = deps/'theos/toolchain/linux/iphone/bin'
+diff --git a/pudding_ufs_root.py b/pudding_ufs_root.py
+index dd97fba..9ea1255 100644
+--- a/pudding_ufs_root.py
++++ b/pudding_ufs_root.py
+@@ -298,6 +298,9 @@ def main():
+             '\t};\n'
+             '};\n'
+         )
++        if 'scmi-perf {' in soc_src:
++            soc_extra = soc_extra.split('	rpmh {', 1)[1]
++            soc_extra = '	rpmh {' + soc_extra
+         soc_path.write_text(soc_src.rstrip()[:-2] + soc_extra)
+ 
+         # Adapt fb_direct=1 MDP zero-copy scanout in backlight.c for Xiaomi 17 (pudding, 1220x2656 panel).

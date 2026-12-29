@@ -1,0 +1,76 @@
+# Genuine insights — Xiaomi 17 (pudding) iOS 27.3 port
+
+Collected 2026-12-29 from the arena.ai answers (`/tmp/agent_answer_full.txt`, `/tmp/web_*.txt`, `/tmp/arena_*.txt`)
+and from our own experiments on the phone. Links to the sources are in `PORTING-LINKS.md`.
+
+## GPU / metal2vulkan / Turnip
+
+- `ERROR_INVALID_EXTERNAL_HANDLE` + "no-copy buffer refused: HostMemory": upstream Mesa 85fda3b Turnip has **no**
+  `VK_EXT_external_memory_host`; it advertises the extension but rejects the pointer (no userptr pinning in `tu_knl`,
+  pointer not 4 KiB aligned, or the IOSurface was never named). The real fix is pandora-ios's `tu_knl_darwin` backend:
+  AdrenoMetal `tellHostSurface(surface, base, bytes)` → `tu_darwin_note_surface(id, base, bytes)` (in
+  `adrenometal-bfb49d4.patch`; our AdrenoMetal 243d63c predates it), or the copied-host-buffer fallback (`copied.rs`).
+  `darwin_bo_init_dmabuf()` is a stub on XNU.
+- Memoryless textures: `has_lazy_bos=false` on darwin → PR #108 (`15cb551`) falls back to pooled Private; lazy BOs are
+  not required for correctness. Missing/flickering textures also blamed on: DontCare-loaded colour not cleared
+  (`e91710f` — CoreAnimation reads colours before writing), stale bindless descriptors (Mesa `c88b6ebd`), LRZ on
+  imported depth (`50623f710`), split depth/stencil + self-reading depth (pandora `tu_separate_zs_view` +
+  `separate_depth_stencil`, commits `df9c3c593`, `2c64bb173`, `b030dff1e`), surface-target formats
+  10/30/70/71/80/81/90/94/115 (`adrenometal-surface-target.patch`).
+- Cheap diagnostics: `TU_DEBUG=sysmem` then `nolrz,noubwc`, `syncdraw`/`flushall`, `fb_double=0`; `nolrz` is read once
+  at device creation, `TU_DEBUG_FILE` reloads at runtime. Matrix: copy fixes it → import/plane metadata; syncdraw
+  fixes it → fences/surface reuse; noubwc → modifier/layout; sysmem vs gmem differ → render-pass/attachment.
+- Upstream pins: our m2v 624bab3 / AdrenoMetal 243d63c / Mesa 85fda3b (2026-03-07) vs pandora HEAD m2v 43e08512,
+  AdrenoMetal bfb49d4, Mesa 85fda3b + patches. Don't blind-rebase 624bab3 (off-branch upstream) — cherry-pick.
+  pandora's "22 corrections" are one squashed commit `d428841fd` (`metal2vulkan-picks-1224.patch`).
+- Our exact log lines are also reported in melvincarroz/ios-hyper issue #8.
+
+## Display / framebuffer (UEFI + loader)
+
+- Panel native geometry from the phone DTB (active panel `qcom,mdss_dsi_p3_42_02_0a_mp_dsc_vhm_pmic_b`):
+  `mdss-dsi-panel-width = 0x4c4` (1220), `mdss-dsi-panel-height = 0xa60` (2656), DSC slice width 0x262 (610).
+  iOS surfaces are 1206x2622 with **4864 bytes/row** (64-byte aligned; MINISURF_ROW_ALIGN 64); the kernel's `dd`
+  scales 1206x2622 → 1220x2656 (pudding: DD_PANEL_W/H 1220/2656 in pudding_ufs_root.py).
+- DisplayDxe (DPU/DSI setup) is a prebuilt binary from the phone's uefi_a; it leaves two video pipes VIG0/VIG1.
+  The UEFI console text was garbled with SimpleFb `PixelsPerScanLine` = 1206 (4824 B/row) and still with 1216
+  (4864 B/row) → the DPU's actual ystride is neither of those; must be read from the DPU.
+- **SOLVED (2026-12-29): the GOP framebuffer must be the panel's native 1220x2656, pitch 4880 B/row.**
+  The DPU fetches rows as wide as the panel (the author's own pudding GOP is 1220x2656x4 = 12,961,280 B at
+  0xfc800000 — see `github.com/yechenan/UniXNU-pudding` docs/BRINGUP_STATUS.md). Fix applied in Mu-Silicium:
+  `Platforms/Xiaomi/puddingPkg/pudding.dsc` PcdFrameBufferWidth|1220, PcdFrameBufferHeight|2656, and SimpleFb.c
+  `PixelsPerScanLine = Width` (no 64-byte rounding — the rounding was our wrong guess). Loader log now:
+  "display 1220 x 2656 at fc800000", "screen 1220 x 2656, 4880 bytes a row"; the menu (1200x2608 images) is centred
+  at (10, 24). iOS itself still uses 1206x2622 surfaces with 4864 B/row — the kernel's `dd` sets its own ystride.
+- The loader **cannot** read the MDP registers: 0x09801000 is not in the firmware's memory map → the read faults and
+  the loader's exception handler resets the phone (boot loop). A memory-map-guarded probe prints "not in the memory map".
+- The kernel's `dpu_probe()` (drivers/board/backlight.c) reads the MDP fine (ml_io_map) but is called only for
+  `strcmp(profile.board, "popsicle") == 0` → never on pudding. The kernel's `dd` code saves the UEFI's VIG0/VIG1
+  registers (`dd.saved[p][3]` = rec+0x5c = UEFI's ystride) but does not print them.
+- `number_given()` (payload.c) only ends a number at a space or end-of-string, so the loader's `menu_parse()`
+  never parsed `TLMM:GPIO:SECONDS` (`0f100000:101:5` → "Volume Up pin not given", menu_seconds 0). Fixed by splitting
+  on ':' first.
+- Menu autoboot: default row is now iOS (MENU_DEFAULT_ROW 1), a 5 s timeout picks the highlighted row, a real key
+  press (not the power-on press inside MENU_POWER_SETTLE) cancels the timeout.
+
+## Reboot to fastboot from iOS
+
+- SDAM restart reason: PMK8850 slave 0, peripheral 0x71 (sdam@7100), register 0x48 (restart@48), bits 7:1 =
+  reason (0x02 = bootloader). Written via SPMI arbiter v8: channel-map 0x0c403000, owner table 0x0c42a000,
+  write channels 0x0c900000 + 0x200*n (SDAM is channel 476, owner 0), read-back via observer 0x0c4c0000 + 0x20*n.
+- The reason is **sticky**: XBL keeps going to fastboot until it is cleared; the loader now clears it (writes 0) at
+  menu start ("the restart reason cleared: yes").
+- Loader commands added: `reboot-bootloader` / `oem fastboot` → write reason 0x02<<1, read back, cold reset →
+  bootloader fastboot. Works both from the loader's menu phase (kernel running on the other core, `xnuloader` USB)
+  and from iOS. Tested: `fastboot oem fastboot` from iOS → `f39ff1d fastboot`.
+- Loader USB (xnuloader) is only up when a kernel is running (`usb_start()` after `autoboot()` returns 1); the menu
+  phase itself has no USB.
+
+## Thermal (kernel)
+
+- `thermal=2` is in the cmdline; the kernel prints "thermal: the guard is on: from 80 C, given back at 70 C, all at
+  100 C" but also "this board's SoC file has no cpufreq { } and SCMI gave no levels (scmi_perf=2): looking only" —
+  the guard only looks because the DTS has no cpufreq block (the SCMI perf driver exists: scmi_perf=2 domain 0/1
+  levels are read and set).
+- `devices/pudding/soc.dtsi` needs `thermal { tsens = <0x0c229000 ... 0x0c22f000>; }` and `scmi-perf { shmem,
+  mailbox, doorbell }`, `board.dts` needs `thermal { floor-mhz = <1000 1000>; }`; `pudding_ufs_root.py` appends the
+  extra soc stanzas only if `scmi-perf {` is already present in the devices soc.dtsi.
