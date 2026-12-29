@@ -74,3 +74,24 @@ and from our own experiments on the phone. Links to the sources are in `PORTING-
 - `devices/pudding/soc.dtsi` needs `thermal { tsens = <0x0c229000 ... 0x0c22f000>; }` and `scmi-perf { shmem,
   mailbox, doorbell }`, `board.dts` needs `thermal { floor-mhz = <1000 1000>; }`; `pudding_ufs_root.py` appends the
   extra soc stanzas only if `scmi-perf {` is already present in the devices soc.dtsi.
+
+## Audio / microphone / video (2026-12-29)
+
+- Microphone: the SM8850 (pudding) record path is gated by boot-arg `adsp_mic_ios=N` in
+  `drivers/board/sm8850_dsp.c` (1 = record graph from iOS's first open until the run ends, 2 = up/down with each
+  open/close). Without it `/dev/hakios-mic` is never made and the audio plug-in's "Codec" input is silent.
+  With `adsp_mic_ios=2` the log shows `adsp: mic: iOS records (1): the path up` … `adsp: 11: rec: 174 buffers asked,
+  170 FILLED … THE DSP RECORDS IN REAL TIME` — microphone works. (The older `mic=4`/`hakios.mic.c` path is the
+  popsicle WCD938x codec only, not SM8850.)
+- Audio crackle during video: `hakios: audio: io: 35 cycles of 1024-1536 frames (HAL buffer 1024), skips 1 (5596
+  frames jumped) … longest between writes 32.5 ms`, later `skips 4 (8636 frames jumped) … 47.5 ms` — the userspace
+  HAL thread's writes arrive late and whole buffers are jumped.
+- Video frame drops: frame pacing during playback `67 under 10 ms, 16 under 18, 11 under 26, 24 under 35, 62 longer
+  (longest 85 ms); 95 in 100 under 43 ms` vs ~95% under 17-23 ms idle; video goes through metal2vulkan's YUV planes
+  (`yuvlog planes surface 983 fmt 500 … luma at 512 row 768, chroma at 295424 row 768`), GPU capped at 726 MHz
+  (`gpu8_speed=10`; table: 10=726, 11=826, 12=902, 13=967, 14=1050 MHz) with the thermal guard stepping
+  (`thermal: the guard: 833 tenths C: step 1 of 9` → `810 tenths C: step 2 of 9`, prime cores parked; guard defaults
+  trip 80 C / clear 70 C / critical 100 C, `th_gtrip`/`th_gclear`/`th_guard=0` boot args).
+- Bare metal Metal: TurnipMetal (yzddmr6) / AetherMetal (SM8850, Xiaomi 17 Pro, iOS 27) replace the
+  metal2vulkan layer; kernel side needs user-client 0x4133 (12 methods) or a `HakiosGPU` service,
+  GpuRings/GpuWalker/GpuPower, chipID 0x44050a31 (vs 0x44050a01 in another pudding tree), GPU_SWAP_EVENTS.
