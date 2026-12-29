@@ -28,3 +28,4 @@ Useful greps: `MobileGestalt's cache`, `SIGTERM to SpringBoard`, `mg_extra`, `th
 - `xnu-log26.txt` — boot with metal2vulkan PR #5787 fix (transient_reads in texture.rs) + m2v_memoryless=1 + tu_gen8=127: `gen8 fixes 0x7f`, Metal device up.
 - `xnu-log28.txt` — reverted build (tu_gen8=127, 15a085e4): boots, gen8 fixes 0x7f.
 - `xnu-log29.txt` — tu_gen8=255 retry (boot_b adc385e4): boots this time, gen8 fixes 0xff (first flash of tu_gen8=255 did not reach iOS).
+- `xnu-log31.txt` — diagnostic boot `tu_debug=sysmem` (Turnip forces all allocations to sysmem; no GMEM): `metal2vulkan: TU_DEBUG=sysmem`, `gen8 fixes 0x7f`, Metal device up.
