@@ -95,3 +95,27 @@ and from our own experiments on the phone. Links to the sources are in `PORTING-
 - Bare metal Metal: TurnipMetal (yzddmr6) / AetherMetal (SM8850, Xiaomi 17 Pro, iOS 27) replace the
   metal2vulkan layer; kernel side needs user-client 0x4133 (12 methods) or a `HakiosGPU` service,
   GpuRings/GpuWalker/GpuPower, chipID 0x44050a31 (vs 0x44050a01 in another pudding tree), GPU_SWAP_EVENTS.
+
+## FPS / respring / GPU speed (2026-12-29, evening)
+
+- Lockscreen dynamic wallpapers lag: `gpu8_preempt=0` (one ring, no preemption) made the wallpaper's 40-55 ms
+  submissions block the window server's frames (BoardGPU.cpp gpu_fair_ms comment); `fb_double=1` copied every frame
+  by CPU. Fixes: drop both (defaults `gpu8_preempt=1`, `fb_double=0` = fb_direct scanout) + `gpu_fair_ms=16`.
+  `fb_hz` default in our tree is 120; `fb_yuv` default 1.
+- `gpu8_speed=12` (902 MHz) FAILS the GPU start: `dgpu: 4: the 3D core at 902 MHz (speed 12) ... the GMU does not
+  answer (0) to the speed wanted ... phase 4 (3D core power) FAILED` -> no HakiosGPU -> no Metal -> liquid glass
+  disappears ("hakios-metal's instead"). Keep `gpu8_speed` at the default 10 (726 MHz). Speed table: 10=726, 11=826,
+  12=902, 13=967, 14=1050 MHz.
+- Thermal guard (thermal.c): trip 80 C / clear 70 C / critical 100 C, step 2 parks the prime cores, GPU ceiling =
+  gpu8_speed index minus guard step. Boot args `th_trip` `th_clear` `th_critical` `th_gtrip` `th_gclear` `th_guard=0`.
+  The arena's suggested values: `th_gtrip=850 th_gclear=770 th_trip=850 th_clear=770 th_critical=950` (not applied yet:
+  cmdline 485/500 chars).
+- Respring on every cold boot: init's `mg_cache_fresh()` compared the whole boot line; the loader's `lowdma=` and
+  `ufs_shared_pa=` change between boots -> MobileGestalt cache removed -> `mg_extra` SIGTERM to SpringBoard
+  (ios-hyper commit 2e5d45c). Fix in init/init.c: skip those words like `epoch=`; after one reboot the log shows
+  `MobileGestalt's cache: kept` and no `SIGTERM to SpringBoard from mg_extra`.
+- Audio crackle during video: HAL thread writes 1024-frame buffers (~21 ms) and is descheduled 31-47 ms (thermal
+  guard parks prime cores; no RT priority) -> frames jumped. Video frame drops: software FFmpeg decode (no `iris=`
+  VPU decoder in this tree; components/video/src/videodec.c) + metal2vulkan YUV translation. Bare-metal Metal:
+  TurnipMetal / AetherMetal (SM8850, iOS 27) — kernel needs user-client 0x4133 / HakiosGPU rings, chip ID
+  0x44050a31 vs 0x44050a01.
