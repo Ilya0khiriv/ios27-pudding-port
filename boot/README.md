@@ -1,6 +1,6 @@
-# Compiled boot files (latest build, 2026-12-29, cmdline 488 chars: tu_gen8=127 adsp_mic_ios=2 mg_keep=1 m2v_memoryless=1 metal_procs=WeatherFace; gpu8_speed default 10, fb_hz default 120, gpu8_preempt default 1, fb_double default 0; metal2vulkan 2d78d33a + iDroid PR #5787 hand-applied; GPU stack = pandora-ios Turnip + metal2vulkan 2d78 + AdrenoMetal bfb49d4)
+# Compiled boot files (latest build, 2026-12-30, cmdline 488 chars: tu_gen8=127 adsp_mic_ios=2 mg_keep=1 m2v_memoryless=1 metal_procs=WeatherFace; gpu8_speed default 10, fb_hz default 120, gpu8_preempt default 1, fb_double default 0; metal2vulkan 2d78d33a + iDroid PR #5787 hand-applied; GPU stack = pandora-ios Turnip + metal2vulkan 2d78 + AdrenoMetal bfb49d4; loader usb_poll_command patch reverted)
 
-- `boot_b-avb.img` (100663296 B, sha256 d41fe16cbaf625023ae26d559e535b8271a073c33731e84e8ee253f5a9726cb9) — slot_b boot image
+- `boot_b-avb.img` (100663296 B, sha256 0088f23830ffa41550d02bfc7803fdec79ce4125f6ed75d52ded90387d33de54) — slot_b boot image
   (UEFI FD 1220x2656 + ios-hyper loader payload: iOS autoboot 5 s, `oem fastboot`, thermal=2, tu_gen8=127, adsp_mic_ios=2, mg_keep=1, m2v_memoryless=1, metal_procs=WeatherFace; new GPU stack in md1).
   Flash: `fastboot flash boot_b boot_b-avb.img`.
 - `test-boot.img` (2682880 B, sha256 0aa46ad9e13e9b863abc647617cdb6bedc3b838504790fd321dd5334859317a1) — RAM-boot test image.

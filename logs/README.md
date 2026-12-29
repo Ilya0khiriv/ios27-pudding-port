@@ -32,3 +32,4 @@ Useful greps: `MobileGestalt's cache`, `SIGTERM to SpringBoard`, `mg_extra`, `th
 - `xnu-log32.txt` — FPS build `gpu8_speed=11` (826 MHz) + `gpu8_frame_us=8333`: `dgpu: 4: the 3D core at 826 MHz (speed 11)`, `phase 4 (3D core power) done`, `gov: ... to 826`; `gen8 fixes 0x7f`, Metal device up.
 - `xnu-log32.txt` — `gpu8_speed=11` (826 MHz) + `gpu8_frame_us=8333`: 3D core at 826 MHz; PosterBoard `snapshot … FBSceneErrorDomain Code=1 "Scene activation failed"` loop (22x) and `HakiosMetal[WeatherFace N]: WeatherFace is not shown the device …` (the weather wallpaper extension had no Metal device — not in HM_SHOWN).
 - `xnu-log33.txt` — `metal_procs=WeatherFace` (cmdline 488): no "WeatherFace is not shown" and no "Scene activation failed" lines.
+- `xnu-log34.txt` — boot of the reverted build (0088f238, loader usb_poll_command patch removed after the a2003fb2 boot hang): boots, gen8 fixes 0x7f, Metal device up, loader `oem log` channel answers.
