@@ -125,3 +125,20 @@ and from our own experiments on the phone. Links to the sources are in `PORTING-
   values that inject into the device tree (torch=, island, cellular, faceid) stay stale until one boot without
   mg_keep=1. `adsp_llcc=1 adsp_lnoc=1 adsp_xo=1` were no-op args in our tree (not read anywhere) and were dropped
   to make room (cmdline now 475 chars).
+
+## GPU textures: PR #5787 hand-applied (2026-12-29)
+
+- iDroid PR #5787 (8be136f, merged Dec 29 2026) does not `git apply` on our metal2vulkan 2d78d33a tree with
+  pandora's 4 patches (our tree uses `core.tile_image_color_read` / a `(feedback_loop, tile_image_color_read)`
+  tuple in `transient_plan`). Hand-applied in `crates/metal2vulkan-runtime/src/texture.rs`:
+  `pub(crate) fn transient_reads(feedback_loop: bool, use_inputs: bool, tile_reads: bool) -> (bool, bool) {
+  (feedback_loop && !use_inputs, tile_reads) }` and in `transient_plan`:
+  `let reads = transient_reads(core.feedback_loop, core.use_inputs(d.sample_count), core.tile_image_color_read);`
+  Effect: on Turnip (hybrid: feedback_loop + input attachments) transient Memoryless colour targets with
+  attachment reads can take TRANSIENT_ATTACHMENT | INPUT_ATTACHMENT in lazily-allocated memory instead of pooled DRAM.
+- Needs `m2v_memoryless=1` (or =2) to reach that path (adrenometal-memoryless.patch maps MTLStorageModeMemoryless
+  to rt::StorageMode::Memoryless). Build: rm m2v/out/frontend.o + libadreno_metal_bridge.a + ios27/obj/HakiosMetal
+  to force the rebuild (cargo ~3 min incremental, HakiosMetal link, md1), then step4b.
+- Next candidates: iDroid #3868 (render-area narrowing -> black frames at UI bounds; re-export needed), #5478/#5504
+  (memoryless clears), tu_gen8=255 (bit 128 skip tiles), tu_gen8=383 + gpu8_ifpc=1 (pvtmem 32 waves), m2v_ordered=1
+  last (Home Screen icons regression).
