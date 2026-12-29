@@ -1,0 +1,1537 @@
++--------------------------------------------------+
+|  HakiOS                                          |
++--------------------------------------------------+
+  Open XNU boot environment  /  POCO X5 Pro
+
+XNULOADER v3  |  UEFI recovery
+CurrentEL=1 MIDR=512f0021 MMFR0=2100122100001024 CNTFRQ=19200000 image=e8000000
+display 1220 x 2656 at fc800000
+platform pudding
+ios-hyper: fastboot: the SDAM is channel 476, its owner 0
+ios-hyper: the restart reason cleared: yes
+ios-hyper: screen 1220 x 2656, 4880 bytes a row
+ios-hyper: the MDP 0x09801000 is not in the memory map: not read
+ios-hyper boot menu (boot_b): Volume Up pin read
+ios-hyper: start: bootargs: bootinfo.pureason=0x80001
+ios-hyper: start: bootargs: bootinfo.pdreason=0x2
+ios-hyper: start: bootargs: silent_boot.mode=nonsilent
+ios-hyper: start: bootargs: mtdoops.bootmode=normal
+ios-hyper: start: bootargs: bootmonitor.bootmode=normal
+ios-hyper: start: bootargs: mca_log.charge_boot_mode=0
+ios-hyper: start: not by the charger
+ios-hyper: start: the menu did not switch the phone off before
+
+
+        ios-hyper
+
+        Volume Up / Down : move   Power : confirm
+        (HyperOS, iOS, Restart, Shut Down)
+
+ios-hyper: key scan 0 char d
+ios-hyper: iOS chosen
+autoboot: boot_b: pudding-ios27 2026-12-29
+largest free block 8c0000000 size 240000000
+phys window 8c0000000 size 240000000, claim status 0
+low DMA memory b38d6000
+autoboot: boot_b: resident 4194304 + payload 46969208 bytes in 136 ms
+slot: primary GPT boot_b attributes 77000000000000 -> 77000000000000
+slot: backup GPT boot_b attributes 77000000000000 -> 77000000000000
+ios-hyper: iOS (Volume Up pin 0 lows of 0 reads)
+usb: started
+== XNULOADER run (autoboot) ==
+payload entry 'kernel' size 1353f18
+payload entry 'ramdisk' size 1977000
+payload entry 'cmdline' size 1e6
+kernel va fffffff007004000..fffffff008e07f18 entry fffffff00759b4a8
+kernel loaded at pa 8c3004000..8c4e08000
+pac: the kernel has no __DATA,__pac_keys section: no keys, nothing to sign
+ramdisk at pa 8c4e08000 size 1978000
+resident image at pa 8c8000000 size 400000: it is the root (md0), the payload ramdisk is md1
+ufs: firmware table 0: 5ad34ba-6f02-4214-952e-4da0398e2bb9 at c22e0bf0
+ufs: firmware table 1: 7739f24c-93d7-11d4-9a3a-090273fc14d at c20f1018
+ufs: firmware table 2: 4c19049f-4137-4dd3-9c10-8b97a83ffdfa at c22e0ac0
+ufs: firmware table 3: 49152e77-1ada-4764-b7a2-7afefed95e8b at c22e40d0
+ufs: firmware table 4: b898d8dc-80a-40f7-99e3-31627b806a5a at a8a778c5873ff911
+ufs: firmware table 5: ee4e5898-3914-4259-9d6e-dc7bd7943cf at bea73598
+ufs: firmware table 6: b1b621d5-f19c-41a5-83b-d9152c69aae0 at bdcd1018
+ufs: firmware table 7: dcfa911d-26eb-469f-a220-38b7dc461220 at bdcae018
+ufs: unit 0: path 1.4[c145088609be55438bc130d64ff8e63a]
+ufs: unit 1: path 1.4[77d4908da339384aab9e586ff69ed051]
+ufs: unit 2: path 1.4[6858f8edec87774f9cda5f10df2fe601]
+ufs: unit 3: path 1.4[2490e61aeb8af84dbc980032dbdf5024]
+ufs: unit 4: path 1.4[85193fd307f1854abe3868dc7ad32cea]
+ufs: unit 5: path 1.4[5fd0a14b8e083f48a97eb19b9ccf59b0]
+dsu: lp_metadata at 240f000 of metadata: system_gsi 128000000000 bytes in 6743 extents, the first at sector e49000
+ufs: dsu: the DSU image as partition 167, 31250000 blocks of 4096 in 6743 extents
+ufs: dsu: it is this phone's darwin: writable from block 2042368 (ufs_write=1: yes)
+ufs: block service: 162 partitions and 6 units, page e86ca000, buffer e80a8000 of 4096 KB
+watchdog: untethered -- fed by the kernel's heartbeat, not the host (the PC may be unplugged)
+return slot patched at 8c359c7f0, checkpoint 0
+identity: serial number 5CBG8Y9Y1Q, ECID 54acce46dac52
+cores for the kernel, in the order it takes them: 100 200 300 400 500 10000 10100
+device tree 8c8400000 len 3d9c, boot_args 8c8410000, top 8c8414000
+cmdline: debug=0x8 lowdma=0xb38d6000 lowdma_mb=128 rd=md0 ufs_shared_pa=0x00000000e86ca000 bootcpu=1 cpus=7 core0_doze=0 ufs=2 ufs_write=1 var_flash=ufs root_apfs=ufs_darwin untethered=1 gpu=1 metal=1 metal_m2v=1 backlight=2 backlight_dma=1 vbat=1 torch=3 park_small=0 m2v_block=16 m2v_pools=96 buttons=1 touchscreen=1 scmi_perf=2 island=2622 nw=1 nw_pk=1 nw_pk_cc=0 cell=1 mpss_xo=1 modem_ipa_routes=16 adsp=1 spk=1 adsp_llcc=1 adsp_lnoc=1 adsp_xo=1 bt=2 battmgr=0 haptic=5 identity=a2d48c3df2e40a7a launchd_unsecure_cache=1 thermal=2 tu_gen8=63 adsp_mic_ios=2 gpu_fair_ms=16
+the kernel will run on core 100 (this is core 0)
+jumping to 8c359b4a8
+core 0: dozing off (core0_doze=0): it spins while the kernel runs
+core 100: the firmware answers 0 to the request to start it
+
+== KERNEL LOG (the kernel is still running) ==
+hakios: psci_smp_init: secondary-entry not found, size 0, 0x0
+hakios: deep idle ON: CPU_SUSPEND features 3, power_state 0x4, from 2000 us idle
+hakios: psci CPU_ON cpu 1 (MPIDR 0x200) at 0x8c359b000, kernel entry 0x8c359b000
+hakios: psci CPU_ON cpu 2 (MPIDR 0x300) at 0x8c359b000, kernel entry 0x8c359b000
+hakios: psci CPU_ON cpu 3 (MPIDR 0x400) at 0x8c359b000, kernel entry 0x8c359b000
+hakios: psci CPU_ON cpu 4 (MPIDR 0x500) at 0x8c359b000, kernel entry 0x8c359b000
+hakios: psci CPU_ON cpu 5 (MPIDR 0x10000) at 0x8c359b000, kernel entry 0x8c359b000
+hakios: psci CPU_ON cpu 6 (MPIDR 0x10100) at 0x8c359b000, kernel entry 0x8c359b000
+hakios: psci_smp_init: secondary-entry not found, size 0, 0x0
+hakios: deep idle ON: CPU_SUSPEND features 3, power_state 0x4, from 2000 us idle
+AppleARMBacklight: published (CoreBrightness's slider -> the kernel's backlight)
+IOAcceleratorES: metal=1: Metal's plug-in is HakiosMetal (HakiosMetalDevice); user space may remove or restore MetalPluginName and MetalPluginClassName
+kconfig: made of bringup.config, pudding.config, pudding_io.config, without QCOM_RTC QCOM_CPUFREQ QCOM_DDR_VOTE REAR_DISPLAY TOUCH_GOODIX TOUCH_FTS TOUCH_FT5X06 ADRENO_A6XX WIFI_WCN6750 AUDIO_DSP MODEM_SM7325 SPEAKER_AMPS HAPTIC IMU_LSM6DSO CAMERA_SM7325 CAMERA_SM8850 VIRTIO_INPUT VIRTIO_SOUND VIRTIO_BLK SPARSE_IMAGE APFS_CHECK
+board: pudding (Xiaomi 17 (25113PN0EC), sm8850): buttons-pmic torch-pm8350c cpufreq-scmi bluetooth-wcn-uart touch-s3910 gpu-gen8 modem-sm8850 haptic-cs40l26 wifi-peach
+scmi-perf: SCMI performance 4.0, 2 domains
+scmi-perf: domain 0 attributes 0xea000000: set limits 1, set level 1, fast channels 1, level indexing 1, sustained 3628800 kHz at level 27
+scmi-perf: domain 0 current level 11
+scmi-perf: domain 0 limits 0..27
+scmi-perf: domain 0 level 0: 384000 kHz, power 9754 (value 384000)
+scmi-perf: domain 0 level 1: 537600 kHz, power 13655 (value 537600)
+scmi-perf: domain 0 level 2: 691200 kHz, power 17557 (value 691200)
+scmi-perf: domain 0 level 3: 787200 kHz, power 20314 (value 787200)
+scmi-perf: domain 0 level 4: 883200 kHz, power 23515 (value 883200)
+scmi-perf: domain 0 level 5: 998400 kHz, power 27833 (value 998400)
+scmi-perf: domain 0 level 6: 1113600 kHz, power 32955 (value 1113600)
+scmi-perf: domain 0 level 7: 1228800 kHz, power 37986 (value 1228800)
+scmi-perf: domain 0 level 8: 1324800 kHz, power 42741 (value 1324800)
+scmi-perf: domain 0 level 9: 1440000 kHz, power 48441 (value 1440000)
+scmi-perf: domain 0 level 10: 1555200 kHz, power 55243 (value 1555200)
+scmi-perf: domain 0 level 11: 1670400 kHz, power 60938 (value 1670400)
+scmi-perf: domain 0 level 12: 1785600 kHz, power 68638 (value 1785600)
+scmi-perf: domain 0 level 13: 1900800 kHz, power 76886 (value 1900800)
+scmi-perf: domain 0 level 14: 1996800 kHz, power 82814 (value 1996800)
+scmi-perf: domain 0 level 15: 2112000 kHz, power 90886 (value 2112000)
+scmi-perf: domain 0 level 16: 2227200 kHz, power 100576 (value 2227200)
+scmi-perf: domain 0 level 17: 2361600 kHz, power 113088 (value 2361600)
+scmi-perf: domain 0 level 18: 2496000 kHz, power 123705 (value 2496000)
+scmi-perf: domain 0 level 19: 2611200 kHz, power 133864 (value 2611200)
+scmi-perf: domain 0 level 20: 2745600 kHz, power 148728 (value 2745600)
+scmi-perf: domain 0 level 21: 2899200 kHz, power 165699 (value 2899200)
+scmi-perf: domain 0 level 22: 3033600 kHz, power 192213 (value 3033600)
+scmi-perf: domain 0 level 23: 3187200 kHz, power 212221 (value 3187200)
+scmi-perf: domain 0 level 24: 3302400 kHz, power 235241 (value 3302400)
+scmi-perf: domain 0 level 25: 3398400 kHz, power 256043 (value 3398400)
+scmi-perf: domain 0 level 26: 3513600 kHz, power 282077 (value 3513600)
+scmi-perf: domain 0 level 27: 3628800 kHz, power 312506 (value 3628800)
+scmi-perf: domain 0: LEVEL_SET fast channel: status 0, 11 words: attributes 0x5, rate limit 0 us, at 0x19980118, 4 bytes, doorbell 0x1998011c set 0xf keep 0
+scmi-perf: domain 0: its fast channel mapped (reads 0 now), with a doorbell
+scmi-perf: domain 1 attributes 0xea000000: set limits 1, set level 1, fast channels 1, level indexing 1, sustained 4396800 kHz at level 26
+scmi-perf: domain 1 current level 28
+scmi-perf: domain 1 limits 0..28
+scmi-perf: domain 1 level 0: 768000 kHz, power 31631 (value 768000)
+scmi-perf: domain 1 level 1: 883200 kHz, power 38060 (value 883200)
+scmi-perf: domain 1 level 2: 1017600 kHz, power 45171 (value 1017600)
+scmi-perf: domain 1 level 3: 1132800 kHz, power 52528 (value 1132800)
+scmi-perf: domain 1 level 4: 1267200 kHz, power 60463 (value 1267200)
+scmi-perf: domain 1 level 5: 1382400 kHz, power 68797 (value 1382400)
+scmi-perf: domain 1 level 6: 1497600 kHz, power 77667 (value 1497600)
+scmi-perf: domain 1 level 7: 1632000 kHz, power 89306 (value 1632000)
+scmi-perf: domain 1 level 8: 1747200 kHz, power 98160 (value 1747200)
+scmi-perf: domain 1 level 9: 1862400 kHz, power 107385 (value 1862400)
+scmi-perf: domain 1 level 10: 1977600 kHz, power 119989 (value 1977600)
+scmi-perf: domain 1 level 11: 2112000 kHz, power 133025 (value 2112000)
+scmi-perf: domain 1 level 12: 2227200 kHz, power 147294 (value 2227200)
+scmi-perf: domain 1 level 13: 2438400 kHz, power 171123 (value 2438400)
+scmi-perf: domain 1 level 14: 2668800 kHz, power 198404 (value 2668800)
+scmi-perf: domain 1 level 15: 2880000 kHz, power 228953 (value 2880000)
+scmi-perf: domain 1 level 16: 3129600 kHz, power 271148 (value 3129600)
+scmi-perf: domain 1 level 17: 3398400 kHz, power 322992 (value 3398400)
+scmi-perf: domain 1 level 18: 3648000 kHz, power 378784 (value 3648000)
+scmi-perf: domain 1 level 19: 3763200 kHz, power 405919 (value 3763200)
+scmi-perf: domain 1 level 20: 3859200 kHz, power 432131 (value 3859200)
+scmi-perf: domain 1 level 21: 3974400 kHz, power 461666 (value 3974400)
+scmi-perf: domain 1 level 22: 4070400 kHz, power 485800 (value 4070400)
+scmi-perf: domain 1 level 23: 4185600 kHz, power 522202 (value 4185600)
+scmi-perf: domain 1 level 24: 4262400 kHz, power 564938 (value 4262400)
+scmi-perf: domain 1 level 25: 4339200 kHz, power 609890 (value 4339200)
+scmi-perf: domain 1 level 26: 4396800 kHz, power 649009 (value 4396800)
+scmi-perf: domain 1 level 27: 4512000 kHz, power 715231 (value 4512000)
+scmi-perf: domain 1 level 28: 4608000 kHz, power 776632 (value 4608000)
+scmi-perf: domain 1: LEVEL_SET fast channel: status 0, 11 words: attributes 0x5, rate limit 0 us, at 0x1a980118, 4 bytes, doorbell 0x1a98011c set 0xf keep 0
+scmi-perf: domain 1: its fast channel mapped (reads 0 now), with a doorbell
+scmi-perf: scheduler: fast cores 0x60 for threads at priority 37 and over (fast_pri; 0 = off)
+scmi-perf: domain 0 by its cores' load (scmi_perf=2): found at level 11 (1670400 kHz), now 1113600 kHz..level 22
+scmi-perf: domain 1 by its cores' load (scmi_perf=2): found at level 28 (4608000 kHz), now 1000000 kHz..level 15
+syna: level 3
+syna: RPMh: RSC version word 0x40300 (layout 3), slot set 0 status 0x1, control 0x1010000
+syna: I/O supply L4I_E0 on (1.8 V)
+syna: SMMU: next: stream 0x536 given a bank
+syna: SMMU: groups 115 114, bank 80: CBAR 0, CBA2R 0 before
+syna: SMMU: bank 80: CBAR 0x1f351, CBA2R 0x1, TTBR0 0x8cc1dc000, TCR 0x800020, tables at pa 0x8cc1dc000
+syna: SMMU: stream 0x536 in group 115: SMR 0x80000536, S2CR 0x50
+syna: SMMU: stream 0x523 in group 114: SMR 0x80000523, S2CR 0x50
+syna: SMMU: bank, set up: SCTLR 0x67, FSR 0x400, FAR 0x1edeff7f6ebf7, FSYNR0 0x7f0d67
+syna: GPI: stage 1: the ring page at pa 0x8cc1e0000
+syna: GPI: next: the first GSI register (0x1a11000)
+syna: GPI: stage 2: event ring context word 0: 0
+syna: GPI: stage 3, as found: gpii 0, event ring state 0, channels 0 0, error log 0x71f572b9, irq 0 0
+syna: GPI: stage 4, the engine in GPI mode: gpii 0, event ring state 0, channels 0 0, error log 0, irq 0 0
+syna: GPI: stage 5, the event ring allocated: gpii 0, event ring state 1, channels 0 0, error log 0, irq 0 0
+syna: GPI: stage 6, the channels allocated: gpii 0, event ring state 1, channels 1 1, error log 0, irq 0 0
+syna: GPI: stage 7, the channels started: gpii 0, event ring state 1, channels 2 2, error log 0, irq 0 0
+syna: after clocks on: votes 0x7c00000, clocks m_ahb 0x8000000 s_ahb 0x8000000 core 0x8004000 core_2x 0x8004000 se0 0x8004000, rate cmd 0 cfg 0x100000 dfs 0x21
+syna:   preset 0: 19200000 Hz
+syna:   preset 1: 32000000 Hz
+syna:   preset 2: 48000000 Hz
+syna:   preset 3: 64000000 Hz
+syna:   preset 4: 96000000 Hz
+syna:   preset 5: 100000000 Hz
+syna:   preset 6: 120000000 Hz
+syna:   preset 7: 19200000 Hz
+syna: after clocks on: serial engine firmware 0x102 (protocol 1), interface 0x1, parameters 0x202029e4, status 0
+syna: the bus at 960000 Hz (asked 1000000) from a 19200000 Hz source (select 0), FIFO 32 words
+syna: reset released: reading miso/gpio48 ...
+scmi-perf: domain 1: level 10 written into its fast channel (it reads 10)
+syna: reset released:   miso/gpio48 cfg 0x1845 io 0
+syna: reset released: reading mosi/gpio49 ...
+syna: reset released:   mosi/gpio49 cfg 0x1885 io 0
+syna: reset released: reading clk/gpio50 ...
+syna: reset released:   clk/gpio50 cfg 0x1885 io 0
+syna: reset released: reading cs/gpio51 ...
+syna: reset released:   cs/gpio51 cfg 0x1885 io 0x1
+syna: reset released: reading reset/gpio66 ...
+syna: reset released:   reset/gpio66 cfg 0x200 io 0x3
+syna: reset released: reading avdd/gpio117 ...
+syna: reset released:   avdd/gpio117 cfg 0x200 io 0x3
+syna: reset released: reading int/gpio158 ...
+syna: reset released:   int/gpio158 cfg 0 io 0
+syna: interrupt line low after the reset
+syna: done
+syna: touch: running (screen 1200 x 2608)
+buttons: step 1: map the PMIC arbiter (0xc400000, 0xc42a000, 0xc4c0000) and read its version
+buttons: PMIC arbiter version 0x80000001, 2048 channels
+buttons: step 2: look through the arbiter's table for the channels of the two peripherals
+buttons: channel 473 is the power-on block (0x1300); written by system 0
+nw: the peach radio on PCIe 0 (nw=1, peach=1, pcie=0); its runtime is NOT in this kernel
+nw: host cap: nw_hostcap=0 (12g: 1 DDR range, 2 wake MSI 13, 4 platform name), nw_bw=1, nw_a=0, nw_wmidump=1, nw_credits=0, nw_nwifi=0
+buttons: step 3: the first transfers on the SPMI bus
+buttons: next: read the type of the power-on block through channel 473 (2 registers, 0x1304)
+buttons: the power-on block says type 0x1, subtype 0x9 (the read took 12 us)
+buttons: ... a power-on block of generation 3: power in bit 7 of its status, volume down in bit 6
+buttons: step 4: how the keys' inputs are set up
+buttons: next: read the status and the interrupt setup of the power-on block (registers 0x1310 to 0x1319)
+buttons: power-on block: status 0x10 (power released, volume down released); interrupts: edge 0, high 0, low 0, enabled 0, latched 0, pending 0
+buttons: volume up is pin 101 of the SoC: config 0x3, level high (released)
+buttons: step 5: watching power volume-up volume-down, every 16 ms: power is the side button
+apple80211: the station says: power, 1
+nw: pk: en0 and iOS's Wi-Fi station made (MAC a4:ff:9f:4c:e3:90); the radio comes up later
+dgpu: speed bin: the fuse not read (gpu8_fuse=0): bin 0xdd's levels, to 1050 MHz
+dgpu: Adreno 840v2 (popsicle): phases 1..6
+dgpu: 1: GCC: GPLL0 votes, the GPU's bus clocks
+dgpu: 1: gcc gpu_gemnoc_gfx stays off (88000003), not relied on
+dgpu: 1: CX power switch (0222f801)
+dgpu: 1: PLL0 (for the GMU's 500 MHz)
+dgpu: 1: PLL0 locked: mode e0000005 L 00480031 user 0000040f
+dgpu: 1: GMU clock from PLL0's even tap, hub clock 200 MHz from GPLL0
+dgpu: 1: gpucc clocks on
+dgpu: 1: memnoc_gfx stays off (88000001), not relied on
+dgpu: 1: GMU crystal counter: 19196550 Hz; sysreset 00000001, fw version word c55effb9
+dgpu: phase 1 (power) done
+dgpu: 2: memory for the GMU, its page tables
+dgpu: 2: the GMU's processor held in reset; its firmware, 112570 bytes, into its memories
+dgpu: 2: 143 words through the GMU's registers (0 read back wrong), 111628 bytes in memory; version word 50030027
+dgpu: 2: SMMU context 1 for the GMU's stream 5 (the first SMMU writes)
+dgpu: 2: stream 5 goes through context 1 (the GMU), 13 tables
+dgpu: phase 2 (GMU firmware) done
+dgpu: 3: TrustZone: gpu_init_regs (always-on, tsense)
+dgpu: 3: TrustZone returns 0 (0); sw fuse value 00000007
+dgpu: 3: the GMU's registers before its start (a6xx_gmu_fw_start, a8xx)
+dgpu: 3: rscc status0 00000000 seq busy 00000000
+dgpu: 3: the GMU's processor out of reset (firmware 50030027)
+dgpu: 3: THE GMU'S FIRMWARE RUNS (init result 00000100)
+dgpu: 3: THE GMU'S MESSAGE QUEUES ARE UP (hfi status 00000001)
+dgpu: phase 3 (GMU start) done
+dgpu: 4: rails: gfx 16 levels (top 384), mx 13, cx 13, gmxc 13
+dgpu: 4: votes: gpu 00000000 00320201 00340203, gmu 00000000 00380202
+dgpu: 4: bus: CN0 0x50030 SH0 0x50004 MC0 0x50000 ACV 0x50068; cmd-db unit/width/vcd: SH0 5300000/64/1 MC0 5300000/16/0 ACV 1/0/13
+dgpu: 4: bus level  0:        0 KB/s: SH0 40000000 MC0 40000000 ACV 40000000
+dgpu: 4: bus level  1:  2136718 KB/s: SH0 6193064c MC0 6193064c ACV 60000000
+dgpu: 4: bus level  2:  5285156 KB/s: SH0 63e50f94 MC0 63e50f94 ACV 60000000
+dgpu: 4: bus level  3:  6074218 KB/s: SH0 647a11e8 MC0 647a11e8 ACV 60000000
+dgpu: 4: bus level  4:  6671875 KB/s: SH0 64ead3ab MC0 64ead3ab ACV 60000000
+dgpu: 4: bus level  5:  8171875 KB/s: SH0 6605d817 MC0 6605d817 ACV 60000000
+dgpu: 4: bus level  6: 10687500 KB/s: SH0 67e09f82 MC0 67e09f82 ACV 60000004
+dgpu: 4: bus level  7: 12449218 KB/s: SH0 692ce4b3 MC0 692ce4b3 ACV 60000004
+dgpu: 4: bus level  8: 14398437 KB/s: SH0 6a9caa72 MC0 6a9caa72 ACV 60000004
+dgpu: 4: bus level  9: 16500000 KB/s: SH0 6c2930a4 MC0 6c2930a4 ACV 60000004
+dgpu: 4: bus level 10: 18671875 KB/s: SH0 6dc2f70b MC0 6dc2f70b ACV 60000004
+dgpu: 4: bus level 11: 20832031 KB/s: SH0 6f5abd6a MC0 6f5abd6a ACV 60000004
+dgpu: 4: bus table: 12 levels, ddr wait mask 0x7
+dgpu: 4: to the GMU: the table of speeds (message 15, 56 words)
+dgpu: 4: to the GMU: the table of bus votes (message 3, 160 words)
+dgpu: 4: to the GMU: core firmware start (message 14, 2 words)
+dgpu: 4: to the GMU: start (message 10, 1 words)
+dgpu: 4: THE GMU HAS ITS TABLES
+dgpu: 4: the 3D core at 726 MHz (speed 10), bus level 5 (8171875 KB/s)
+dgpu: 4: to the GMU: the speed wanted (message 30, 4 words)
+dgpu: 4: asking the GMU for the 3D core (OOB GPU set)
+dgpu: 4: g2h 80000000, gx gdsc f8223800, pwr clk 00000000, rpmh state 00000000
+dgpu: 4: the 3D core: rbbm status 00000001 int 00000000, cp rb base 00000000
+dgpu: 4: THE 3D CORE HAS POWER AND ANSWERS
+dgpu: phase 4 (3D core power) done
+dgpu: 5: the 3D core's memory: ring, SQE (121172), AQE (25880), scratch, power-up list
+dgpu: 5: SMMU context 0 for the core's streams 0 and 1
+dgpu: 5: stream 0 goes through context 0 (the 3D core), 5 tables
+dgpu: 5: the core's registers (a8xx hw_init)
+dgpu: 5: sqe base 01100000 rb base 01000000 cntl 0000020c status 00000001
+dgpu: 5: the command processor started
+dgpu: 5: alive after it: status 00000001 int 00000000 rptr 0
+dgpu: 5: the 3D core is to initialize (CP_ME_INIT) (ring up to 10)
+dgpu: 5: done (rptr 10, status 00000001)
+dgpu: 5: THE 3D CORE TAKES COMMANDS
+dgpu: phase 5 (3D core start) done
+dgpu: 6: zap: header 0x94, hashes 0xf38 at 0x2000, segment 0x3fc at 0x1000
+dgpu: 6: TrustZone: give up an earlier zap shader
+dgpu: 6: shutdown: -3145800 (0)
+dgpu: 6: TrustZone: the zap shader's signature
+dgpu: 6: init image: 0 (0)
+dgpu: 6: mem setup: 0 (0)
+dgpu: 6: TrustZone: authenticate and run it
+dgpu: 6: auth and reset: 0 (0)
+dgpu: 6: TRUSTZONE RUNS THE ZAP SHADER
+dgpu: 6: the 3D core is to leave secure mode (ring up to 12)
+dgpu: 6: done (rptr 12, status 00000001)
+dgpu: 6: the 3D core is to write a word to memory (ring up to 17)
+dgpu: 6: done (rptr 17, status 00000001)
+dgpu: 6: the word reads 600dc0de: THE 3D CORE WRITES OUR MEMORY ON COMMAND
+dgpu: phase 6 (3D core commands) done
+dgpu: preemption (gpu8_preempt=1): ring 1 at 0x1500000, records at 0x8000000 and 0x9000000 (13536 KB each, privileged), SMMU information at 0x1600000 (not given: no table switch), postamble adgpu: preemption: power-up list: 77 IFPC registers, 49 preemption registers, 60 (pipe, register) pairs
+dgpu: 7: the 3D core is to take the second ring (a8xx_preempt_start) (ring up to 41)
+dgpu: 7: done (rptr 41, status 00000001)
+dgpu: TWO RINGS, PREEMPTION ON: ring 0 for backboardd, ring 1 for everybody else (on ring 0; ring 0 rptr 41, its shadow 41, wptr 41; ring 1's shadow 0)
+dgpu: submission 2: done, the word 1b0c0de1 (AN INDIRECT BUFFER RAN)
+dgpu: THE GPU STAYS ON for the system to draw with: the service HakiosGPU
+dgpu: gov: the 3D core's speed by its load: rest 222 MHz, at least 422, to 726
+dgpu: done
+backlight: board pudding, backend dcs, level 600
+backlight: dcs: DSI controller at 0x9ac0000: version 2.10 (0x200a0000), ctrl 0x1f7 (on, video, command), status 0x2008, dma ctrl 0x14000000, int 0x10000
+backlight: dcs: the panel's brightness is ours: 7 to 6142, 2 bytes MSB first, video mode
+thermal: this board's SoC file has no cpufreq { } and SCMI gave no levels (scmi_perf=2): looking only
+backlight: dcs: by command DMA from 0xbb8d2000 (as on 16.5), TRIG_CTRL 0x80001004
+thermal: the guard is on: from 80 C, given back at 70 C, all at 100 C; the GPU's ceiling and the prime cores
+thermal: pudding: trip 70.0 C, clear 62.0 C, critical 95.0 C; the groups at rows , floors  (thermal=1: looking only)
+mpss: the modem is being brought up on a thread of its own (mpss=1)
+adsp: the Xiaomi 17 Pro Max's audio DSP (adsp_phone=2)
+tl: h at 46178097 hottest 496 sensor 81 limit - asked - gpu 0
+adsp: the audio DSP is being brought up beside the system's start (adsp=1)
+thermal: hottest sensor 49.6 C (controller 5 sensor 1; each controller's hottest: 48 48 48 48 46 49 47), guard 0 (thermal=1: looking only)
+torch: level 3: the light for Darwin
+backlight: dcs: level 600 -> raw 2007 sent (1 sends)
+vbat: channel 480 is the PMK8850's voltage ADC; written by system 0, which is us
+haptic-pmih: PMIH010x mapped bus1 CFG(0x7f0 ch 206 type=0x15 sub=0x0a) PTN(0x7f1 ch 207 type=0x15 sub=0x0b)
+torch: channel 528 is the PM8350C's flash LED module (0x1ee00); written by system 0, which is us
+haptic-pmih: PMIH010x LRA ready for Darwin (/dev/hakios-haptic)
+vbat: channel 7 of the second bus is the charger's USB input: the cable is followed
+vbat: the PMK8850's voltage ADC: type 0x2e, subtype 0x1; handshake 0x1, status 0
+bt-uart: GCC votes 0x7c00000, halt 0x8000000 0x8000000 0x88004000; RCG cmd 0x80000000 cfg 0x100000
+bt-uart: gpio24 cfg 0x1 level 0
+bt-uart: gpio25 cfg 0x1 level 0
+bt-uart: gpio26 cfg 0x1 level 0
+bt-uart: gpio27 cfg 0x1 level 0
+bt-uart: gpio18 cfg 0x1 level 0
+bt-uart: the serial engine's clocks are off: its registers are read once they are on, not before
+bt-uart: enable GPIO PPID 0x98c: channel 2234 of the arbiter (SPMI bus 1)
+bt-uart: enable GPIO reg 0x5 = 0x12
+bt-uart: enable GPIO reg 0x40 = 0x1
+bt-uart: enable GPIO reg 0x41 = 0x1
+bt-uart: enable GPIO reg 0x42 = 0x5
+bt-uart: enable GPIO reg 0x44 = 0
+bt-uart: enable GPIO reg 0x45 = 0x1
+bt-uart: enable GPIO reg 0x46 = 0x80
+bt-uart: resource L2G_E0 at 0x40c00
+bt-uart: resource L3G_E0 at 0x42200
+bt-uart: resource L3K_E1 at 0x44e00
+torch: channel 506 is the PM8350C's temperature alarm (0x10a00); written by system 0, which is us
+bt-uart: resource S1J_E1 at 0x44c00
+bt-uart: resource S2J_E1 at 0x40500
+bt-uart: resource S7F_E0 at 0x40200
+bt-uart: resource S8F_E0 at 0x40300
+bt-uart: resource L6K_E1 at 0x40e00
+bt-uart: resource rfclka1 at 0x46000
+bt-uart: GCC clocks on, SE source 7372800 Hz (cmd 0 cfg 0x102600, halt 0x8000000 0x8000000 0x8004000)
+bt-uart: GENI_FW_REVISION_RO 0x206 (protocol 2), QUP HW version 0x40030000
+bt-uart: UART 115200 8N1, CTS/RTS, sampling 16 divider 4, RX started
+hakios: user exception esr=0x92000047 far=0x100004288 pc=0x100002914 lr=0x100003c80 sp=0x16fdffe60 ia key zero
+vbat: 4378 mV now (code 0x57de), 4378 mV smoothed: 98.4 % shown (98.4 % from the voltage); cable in, charger input code 0x111f: charging; system supply 4373 mV
+hakios: user exception esr=0x92000047 far=0x10005d568 pc=0x1000083e0 lr=0x10000974c sp=0x16fdffdc0 ia key zero
+hakios: user exception esr=0x82000007 far=0x100001658 pc=0x100001658 lr=0x1000083e8 sp=0x16fdffdc0 ia key zero
+hakios: user exception esr=0x92000047 far=0x10000c3f0 pc=0x1000016f4 lr=0x1000016e4 sp=0x16fdff5c0 ia key zero
+
+=== init: process 1, started as /hakios/sbin/init ===
+hakios: user exception esr=0x82000007 far=0x10000653c pc=0x10000653c lr=0x100001758 sp=0x16fdff5c0 ia key zero
+
+-- the Darwin root volume on /dev/ufs_darwin as the root --
+torch: the module says type 0x18, subtype 0x7, revision 0x1: a flash LED module of four channels, as Android's driver expects
+torch: 0x00: 01 00 00 00 18 07 00 00 00 00 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+torch: 0x20: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 93 93
+torch: 0x40: 93 93 00 00 00 00 00 00 00 00 01 01 01 01 00 02 10 10 10 10 00 02 00 21 66 03 02 01 0b 27 21 21
+torch: 0x60: 21 21 80 02 0a 00 00 01 00 00 00 00 00 07 00 00 32 01 20 01 20 13 20 03 31 01 11 03 00 01 00 00
+torch: 0x80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+torch: 0xa0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+torch: 0xc0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 03 00 00 00 00 00 00 00 00 05 00 00 00 00 00
+torch: 0xe0: 00 00 00 00 00 00 00 40 80 c0 20 32 00 27 00 00 0d 06 2b 28 29 26 24 27 21 20 20 24 23 22 00 00
+torch: the PMIC's temperature alarm (subtype 0x9) says 0x80: stage 0 (all is well)
+torch: THE LIGHT IS DARWIN'S (/dev/hakios-torch) from here on, until the run ends: at most Android's 125 mA, at most 30 s at a time
+bt-uart: loopback: 5 of 5 bytes back, the same
+scmi-perf: domain 1: level 28 written into its fast channel (it reads 28)
+[ ok ] mount the Darwin volume read only
+  a system image of ours: its jobs, applications and shared cache are in it
+[ ok ] the system image is the root, the RAM part of the boot on /private/preboot
+[ ok ] this image back on /hakios
+Darwin 12377.121.6 iPhone12,1
+Darwin Kernel Version 12377.121.6: Tue Dec 29 15:38:04 UTC 2026; ilya:xnu/BUILD/obj/DEVELOPMENT_ARM64_BCM2837
+memory 9215 MB, page size 16384, 7 cpu
+
+[ ok ] sysctl: kernel identifies itself
+
+-- writable filesystem --
+bt-uart: PDC "{class: wlan_pdc, ss: rf, res: S2J1.m, enable: 1}": taken
+bt-uart: PDC "{class: wlan_pdc, ss: rf, res: S2J1.v, enable: 1}": taken
+bt-uart: PDC "{class: wlan_pdc, ss: rf, res: S2J1.v, upval: 876}": taken
+bt-uart: PDC "{class: wlan_pdc, ss: rf, res: S2J1.v, dwnval: 876}": taken
+bt-uart: supply L2G_E0 1800 mV on
+bt-uart: supply L3G_E0 1200 mV on
+bt-uart: supply L3K_E1 1200 mV on
+bt-uart: supply S1J_E1 892 mV on
+bt-uart: supply S2J_E1 892 mV on
+bt-uart: supply S7F_E0 1328 mV on
+bt-uart: supply S8F_E0 1876 mV on
+bt-uart: supply L6K_E1 1800 mV on
+bt-uart: RF clock rfclka1 on
+bt-uart: the UART's pins to the engine: cfg 0x1005 0x1004 0x1007 0x1007, levels 0 0 1 0
+bt-uart: UART 115200 8N1, CTS/RTS, sampling 16 divider 4, RX started
+bt-uart: WLAN_EN (TLMM 16) high: cfg 0x200, level 1
+bt-uart: BT_EN low for 50 ms
+scmi-perf: domain 1: level 10 written into its fast channel (it reads 10)
+[ ok ] mount a memory filesystem on /private/var
+  137 directories, 3 files
+[ ok ] create the directories of the data volume
+  MobileGestalt's cache: kept (the boot line is the one of the boot that made it)
+init: the clock read 1798558698; /private/var/mobile/Library/Preferences was written at 1798566225: raised to that: ok
+init: no count of the PMIC's clock (hw.rtc_seconds): the time is what the kernel and the floor made it
+
+-- read-only filesystem --
+  drwxrwxr-x 19      608 /hakios/bin
+  drwxrwxr-x 26      832 /hakios/fw
+  drwxrwxr-x  3       96 /hakios/sbin
+  drwxrwxr-x  7      224 /hakios/etc
+  drwxrwxr-x  2       64 /hakios/LaunchDaemons
+  drwxrwxr-x  6      192 /hakios/var
+  drwxrwxr-x 61     1952 /hakios/lib
+  drwxrwxr-x  4      128 /hakios/share
+  -rwxrwxr-x  1    50800 /hakios/bin/torch_test
+  -rwxrwxr-x  1    93536 /hakios/bin/net_test
+  -rwxrwxr-x  1    51040 /hakios/bin/rwtouch
+  -rwxr-xr-x  1     3239 /hakios/bin/seed-ipas.sh
+  -rwxrwxr-x  1    93520 /hakios/bin/reard
+  -rwxr-xr-x  1     2269 /hakios/bin/gallery-tiles-reset.sh
+  -rwxrwxr-x  1    56336 /hakios/bin/jbsetup
+  -rwxrwxr-x  1   125456 /hakios/bin/installerd
+  -rwxrwxr-x  1    69632 /hakios/bin/locsim
+  -rwxr-xr-x  1     2341 /hakios/bin/wallpaper-reset.sh
+  -rwxrwxr-x  1    54224 /hakios/bin/mg_extra
+  -rwxrwxr-x  1    54880 /hakios/bin/var_store
+  -rwxrwxr-x  1    91408 /hakios/bin/faceunlockd
+  -rwxrwxr-x  1    70880 /hakios/bin/icloud_label
+  -rwxrwxr-x  1    35584 /hakios/bin/child
+  -rwxrwxr-x  1    53376 /hakios/bin/bluetool
+  -rwxrwxr-x  1    52496 /hakios/bin/record_test
+  -rw-r--r--  1       83 /hakios/fw/tmel_peach_20.elf
+  -rw-r-----  1    22796 /hakios/fw/brhperifw20.tlv
+  -rw-r-----  1   280900 /hakios/fw/brhbtfw20.tlv
+  -rw-r-----  1    14377 /hakios/fw/brhbtnv20.bin
+  -rw-r-----  1      741 /hakios/fw/brhperinv20.bin
+  -rw-r--r--  1   125288 /hakios/fw/bd_p2.elf
+  -rw-r-----  1      128 /hakios/fw/ipa_fws.b02
+  -rw-r--r--  1    12088 /hakios/fw/gen80200_zap.mbn
+  -rw-r-----  1     1000 /hakios/fw/ipa_fws.b03
+  -rw-r-----  1     3992 /hakios/fw/ipa_fws.b04
+  -rw-r-----  1    14269 /hakios/fw/brhbtnv20.b3e
+  -rw-r--r--  1   112570 /hakios/fw/gen80200_gmu.bin
+  -rw-r--r--  1   125288 /hakios/fw/bdwlan.elf
+  -rw-r--r--  1       18 /hakios/fw/wlan_mac.bin
+  -rw-r--r--  1    25880 /hakios/fw/gen80200_aqe.fw
+  -rw-r-----  1     4204 /hakios/fw/ipa_fws.mdt
+  -rw-r--r--  1    61440 /hakios/fw/aux_ucode20.elf
+  -rw-r-----  1    18456 /hakios/fw/ipa_fws.b01
+  -rw-r--r--  1   121172 /hakios/fw/gen80200_sqe.fw
+  -rw-r-----  1      212 /hakios/fw/ipa_fws.b00
+  -rw-r--r--  1   290816 /hakios/fw/phy_ucode20.elf
+  -rw-r--r--  1    24278 /hakios/fw/regdb_xiaomi.bin
+  -rw-r--r--  1     6245 /hakios/fw/qdss_trace_config_v2.cfg
+  -rw-r--r--  1  7315520 /hakios/fw/amss20.bin
+  -rwxrwxr-x  1    71152 /hakios/sbin/init
+  -rw-rw-r--  1     8009 /hakios/etc/var.skel
+  -rw-rw-r--  1     4284 /hakios/etc/inject.conf
+  -rw-rw-r--  1       88 /hakios/etc/rc
+  -rw-rw-r--  1       46 /hakios/etc/motd
+  -rw-rw-r--  1     1595 /hakios/etc/rc.jobs
+  drwxrwxr-x  3       96 /hakios/var/preferences
+  -rw-rw-r--  1      415 /hakios/var/hakios-store.conf
+  drwxrwxr-x  3       96 /hakios/var/mobile
+  drwxrwxr-x  3       96 /hakios/var/keybags
+  drwxrwxr-x  3       96 /hakios/var/preferences/FeatureFlags
+  drwxrwxr-x  3       96 /hakios/var/preferences/FeatureFlags/Domain
+  drwxrwxr-x  3       96 /hakios/var/mobile/Library
+  drwxrwxr-x 13      416 /hakios/var/mobile/Library/Preferences
+  -rw-rw-r--  1      133 /hakios/var/keybags/persona.kb
+  -rwxrwxr-x  1    71584 /hakios/lib/libhakios-followup.dylib
+  -rwxrwxr-x  1   113728 /hakios/lib/libhakios.dylib
+  -rwxrwxr-x  1    68352 /hakios/lib/libhakios-homescreen.dylib
+  -rwxrwxr-x  1    68464 /hakios/lib/libhakios-trashprobe.dylib
+  -rwxrwxr-x  1    68416 /hakios/lib/libhakios-name.dylib
+  -rwxrwxr-x  1    92208 /hakios/lib/libhakios-sms.dylib
+  -rwxrwxr-x  1    68368 /hakios/lib/libhakios-volume.dylib
+  -rwxrwxr-x  1    70048 /hakios/lib/libstdc++.6.dylib
+  -rwxrwxr-x  1    54544 /hakios/lib/libhakios-tweaks.dylib
+  -rwxrwxr-x  1   110816 /hakios/lib/libhakios-passcode.dylib
+  -rwxrwxr-x  1    53760 /hakios/lib/libhakios-camapp.dylib
+  -rwxrwxr-x  1   112176 /hakios/lib/libhakios-sb.dylib
+  drwxrwxr-x  4      128 /hakios/lib/HakiosMetal.bundle
+  -rwxrwxr-x  1    70016 /hakios/lib/libhakios-app.dylib
+  drwxrwxr-x  4      128 /hakios/lib/HakiosAudio.driver
+  -rwxrwxr-x  1   132944 /hakios/lib/libhakios-faceid.dylib
+  -rwxrwxr-x  1    50160 /hakios/lib/libhakios-console.dylib
+  -rwxrwxr-x  1    70656 /hakios/lib/libhakios-posterhost.dylib
+  -rwxrwxr-x  1    69696 /hakios/lib/libhakios-spotlight.dylib
+  -rwxrwxr-x  1    88880 /hakios/lib/libhakios-poster.dylib
+  -rwxrwxr-x  1    66768 /hakios/lib/libhakios-fullfsync.dylib
+  -rwxrwxr-x  1    68064 /hakios/lib/libhakios-crashlog.dylib
+  -rwxrwxr-x  1    71264 /hakios/lib/libhakios-bt.dylib
+  -rwxrwxr-x  1    69072 /hakios/lib/libhakios-wifid.dylib
+  -rwxrwxr-x  1    55184 /hakios/lib/libhakios-kc.dylib
+  -rwxrwxr-x  1    53760 /hakios/lib/libhakios-backlight.dylib
+  -rwxrwxr-x  1    67792 /hakios/lib/libhakios-heicpng.dylib
+  -rwxrwxr-x  1   156960 /hakios/lib/libhakios-files.dylib
+  -rwxrwxr-x  1   199440 /hakios/lib/libhakios-capture.dylib
+  -rwxrwxr-x  1   178688 /hakios/lib/libhakios-storeget.dylib
+  -rwxrwxr-x  1    69952 /hakios/lib/libhakios-wallpaper.dylib
+  -rwxrwxr-x  1   115664 /hakios/lib/libhakios-installer.dylib
+  -rwxrwxr-x  1    50912 /hakios/lib/hakios-tweaktest.dylib
+  drwxrwxr-x  4      128 /hakios/lib/RearDisplayModule.bundle
+  -rwxrwxr-x  1    68240 /hakios/lib/libhakios-mad.dylib
+  -rwxrwxr-x  1   228800 /hakios/lib/libhakios-store.dylib
+  -rwxrwxr-x  1    70992 /hakios/lib/libhakios-mescal.dylib
+  -rwxrwxr-x  1 34676480 /hakios/lib/libvulkan_freedreno.dylib
+  -rw-rw-r--  1      308 /hakios/lib/hakios-tweaktest.plist
+  -rwxrwxr-x  1    69088 /hakios/lib/libhakios-name-settings.dylib
+  -rwxrwxr-x  1    71024 /hakios/lib/libhakios-snapformat.dylib
+  -rwxrwxr-x  1    50864 /hakios/lib/libhakios-appleaccount.dylib
+  -rwxrwxr-x  1    70736 /hakios/lib/libhakios-gallerytrace.dylib
+  -rwxrwxr-x  1    73120 /hakios/lib/libhakios-island.dylib
+  -rwxrwxr-x  1    91648 /hakios/lib/libhakios-tweakprefs.dylib
+  -rwxrwxr-x  1    67920 /hakios/lib/libhakios-sileotrace.dylib
+  -rwxrwxr-x  1    92656 /hakios/lib/libhakios-calls.dylib
+  -rwxrwxr-x  1    50912 /hakios/lib/libhakios-oslog.dylib
+  -rwxrwxr-x  1   363584 /hakios/lib/libhakios-storepages.dylib
+  -rwxrwxr-x  1    70304 /hakios/lib/libhakios-prefsicons.dylib
+  -rwxrwxr-x  1   105376 /hakios/lib/libhakios-motion.dylib
+  -rwxrwxr-x  1    70192 /hakios/lib/libhakios-brightness.dylib
+  -rwxrwxr-x  1    67664 /hakios/lib/libhakios-assistantd.dylib
+  -rwxrwxr-x  1    91072 /hakios/lib/libhakios-layers.dylib
+  -rwxrwxr-x  1    67472 /hakios/lib/libhakios-accountpane.dylib
+  -rwxrwxr-x  1    70352 /hakios/lib/liblocationd-silo.dylib
+  -rwxrwxr-x  1    89408 /hakios/lib/libhakios-iconagent.dylib
+  -rwxrwxr-x  1    70272 /hakios/lib/libhakios-statusbar.dylib
+  -rwxrwxr-x  1   135152 /hakios/lib/libhakios-cellular.dylib
+  -rw-rw-r--  1      814 /hakios/lib/HakiosMetal.bundle/Info.plist
+  -rwxrwxr-x  1 24908848 /hakios/lib/HakiosMetal.bundle/HakiosMetal
+  -rwxrwxr-x  1    88112 /hakios/lib/HakiosAudio.driver/HakiosAudio
+  -rw-rw-r--  1     1044 /hakios/lib/HakiosAudio.driver/Info.plist
+  -rwxrwxr-x  1    74016 /hakios/lib/RearDisplayModule.bundle/RearDisplayModule
+  -rw-rw-r--  1      492 /hakios/lib/RearDisplayModule.bundle/Info.plist
+  -rw-rw-r--  1   300000 /hakios/share/pattern.bin
+  drwxrwxr-x  5      160 /hakios/share/tweaks-icon
+  -rw-rw-r--  1     1766 /hakios/share/tweaks-icon/tweak@2x.png
+  -rw-rw-r--  1     2644 /hakios/share/tweaks-icon/tweak@3x.png
+  -rw-rw-r--  1      859 /hakios/share/tweaks-icon/tweak.png
+[ ok ] walk our image (readdir, lstat, readlink)
+[ ok ] the system image has the dynamic linker
+  etc/motd: Darwin with iOS 27.3 24C69 user space, HakiOS
+[ ok ] read a small file
+[ ok ] follow a symlink to a directory
+[ ok ] missing file gives ENOENT
+[ ok ] creating a file gives EROFS
+bt-uart: BT_EN high
+bt-uart: sw-ctrl high after wait (200 ms maximum)
+[ ok ] read a 300 KB file and verify every byte
+[ ok ] seek into the middle and read
+hakios: user exception esr=0x92000007 far=0x100064000 pc=0x100003234 lr=0x100003218 sp=0x16fdff5c0 ia key zero
+hakios: user exception esr=0x92000007 far=0x100068000 pc=0x100003234 lr=0x100003218 sp=0x16fdff5c0 ia key zero
+hakios: user exception esr=0x92000007 far=0x10006c000 pc=0x100003234 lr=0x100003218 sp=0x16fdff5c0 ia key zero
+hakios: user exception esr=0x92000007 far=0x100070000 pc=0x100003234 lr=0x100003218 sp=0x16fdff5c0 ia key zero
+hakios: user exception esr=0x92000007 far=0x100074000 pc=0x100003234 lr=0x100003218 sp=0x16fdff5c0 ia key zero
+hakios: user exception esr=0x92000007 far=0x100078000 pc=0x100003234 lr=0x100003218 sp=0x16fdff5c0 ia key zero
+hakios: user exception esr=0x92000007 far=0x10007c000 pc=0x100003234 lr=0x100003218 sp=0x16fdff5c0 ia key zero
+hakios: user exception esr=0x92000007 far=0x100080000 pc=0x100003234 lr=0x100003218 sp=0x16fdff5c0 ia key zero
+hakios: user exception esr=0x92000007 far=0x100084000 pc=0x100003234 lr=0x100003218 sp=0x16fdff5c0 ia key zero
+hakios: user exception esr=0x92000007 far=0x100088000 pc=0x100003234 lr=0x100003218 sp=0x16fdff5c0 ia key zero
+hakios: user exception esr=0x92000007 far=0x10008c000 pc=0x100003234 lr=0x100003218 sp=0x16fdff5c0 ia key zero
+[ ok ] mmap the file and verify every byte (page-in)
+
+-- writing files --
+[ ok ] create a file, write 100 KB, read it back
+[ ok ] overwrite in the middle
+[ ok ] append
+[ ok ] truncate, then extend: the new part reads as zeros
+[ ok ] rename
+[ ok ] hard link, remove the first name
+[ ok ] a removed file stays usable while it is open
+[ ok ] symbolic link
+[ ok ] directories: nest, refuse to remove a full one, rename, remove
+[ ok ] shared mapping: what is stored through memory is seen by read()
+[ ok ] and what write() stores is seen through the mapping
+[ ok ] bind a local socket to a name
+[ ok ] 300 files in one directory: create, list, remove
+  lrwxr-xr-x  1       15 /tmp/t/symlink -> some/where else
+  -rw-------  1    65536 /tmp/t/mapped
+  srwxr-xr-x  1        0 /tmp/t/socket
+
+-- memory --
+[ ok ] 64 MB of anonymous memory: touch every page, read it back
+[ ok ] unmap it
+
+-- processes --
+[ ok ] fork
+  child: pid 2, parent 1, 3 arguments: [/hakios/bin/child] [one] [two]
+  child: environment: [GREETING=hello from init]
+[ ok ] exec a second program from the image, collect its exit status
+[ ok ] pipe from a child process
+
+-- devices --
+  crw-rw-rw-  1        0 /dev/console
+  crw-rw-rw-  1        0 /dev/tty
+  crw-rw-rw-  1        0 /dev/null
+  crw-rw-rw-  1        0 /dev/zero
+  crw-------  1        0 /dev/klog
+  crw-------  1        0 /dev/oslog
+  crw-------  1        0 /dev/oslog_stream
+  dr-xr-xr-x  1        0 /dev/fd
+  lr-xr-xr-x  1        0 /dev/stdin -> fd/0
+  lr-xr-xr-x  1        0 /dev/stdout -> fd/1
+  lr-xr-xr-x  1        0 /dev/stderr -> fd/2
+  crw-------  1        0 /dev/pf
+  crw-------  1        0 /dev/pfm
+  crw-rw-rw-  1        0 /dev/ttyp0
+  crw-rw-rw-  1        0 /dev/ptyp0
+  crw-rw-rw-  1        0 /dev/ttyp1
+  crw-rw-rw-  1        0 /dev/ptyp1
+  crw-rw-rw-  1        0 /dev/ttyp2
+  crw-rw-rw-  1        0 /dev/ptyp2
+  crw-rw-rw-  1        0 /dev/ttyp3
+  crw-rw-rw-  1        0 /dev/ptyp3
+  crw-rw-rw-  1        0 /dev/ttyp4
+  crw-rw-rw-  1        0 /dev/ptyp4
+  crw-rw-rw-  1        0 /dev/ttyp5
+  crw-rw-rw-  1        0 /dev/ptyp5
+  crw-rw-rw-  1        0 /dev/ttyp6
+  crw-rw-rw-  1        0 /dev/ptyp6
+  crw-rw-rw-  1        0 /dev/ttyp7
+  crw-rw-rw-  1        0 /dev/ptyp7
+  crw-rw-rw-  1        0 /dev/ttyp8
+  crw-rw-rw-  1        0 /dev/ptyp8
+  crw-rw-rw-  1        0 /dev/ttyp9
+  crw-rw-rw-  1        0 /dev/ptyp9
+  crw-rw-rw-  1        0 /dev/ttypa
+  crw-rw-rw-  1        0 /dev/ptypa
+  crw-rw-rw-  1        0 /dev/ttypb
+  crw-rw-rw-  1        0 /dev/ptypb
+  crw-rw-rw-  1        0 /dev/ttypc
+  crw-rw-rw-  1        0 /dev/ptypc
+  crw-rw-rw-  1        0 /dev/ttypd
+  crw-rw-rw-  1        0 /dev/ptypd
+  crw-rw-rw-  1        0 /dev/ttype
+  crw-rw-rw-  1        0 /dev/ptype
+  crw-rw-rw-  1        0 /dev/ttypf
+  crw-rw-rw-  1        0 /dev/ptypf
+  crw-rw-rw-  1        0 /dev/ptmx
+  crw-------  1        0 /dev/bpf0
+  crw-------  1        0 /dev/bpf1
+  crw-------  1        0 /dev/bpf2
+  crw-------  1        0 /dev/bpf3
+  crw-r--r--  1        0 /dev/fsevents
+  crw-rw-rw-  1        0 /dev/random
+  crw-rw-rw-  1        0 /dev/urandom
+  crw-rw-rw-  1        0 /dev/dtrace
+  crw-rw-rw-  1        0 /dev/dtracehelper
+  crw-rw-rw-  1        0 /dev/lockstat
+  crw-rw-rw-  1        0 /dev/lockprof
+  crw-rw-rw-  1        0 /dev/sdt
+  crw-rw-rw-  1        0 /dev/systrace
+  crw-rw-rw-  1        0 /dev/machtrace
+  crw-rw-rw-  1        0 /dev/fbt
+  crw-rw-rw-  1        0 /dev/profile
+  brw-------  1        0 /dev/md0
+  crw-------  1        0 /dev/rmd0
+  brw-------  1        0 /dev/md1
+  crw-------  1        0 /dev/rmd1
+  crw-rw-rw-  1        0 /dev/hakios-touch
+  crw-------  1        0 /dev/hakios-hid
+  brw-r-----  1        0 /dev/ufs_switch
+  crw-r-----  1        0 /dev/rufs_switch
+  brw-r-----  1        0 /dev/ufs_ssd
+  crw-r-----  1        0 /dev/rufs_ssd
+  brw-r-----  1        0 /dev/ufs_dbg
+  crw-r-----  1        0 /dev/rufs_dbg
+  brw-r-----  1        0 /dev/ufs_bk01
+  crw-r-----  1        0 /dev/rufs_bk01
+  brw-r-----  1        0 /dev/ufs_secinfo
+  crw-r-----  1        0 /dev/rufs_secinfo
+  brw-r-----  1        0 /dev/ufs_bk03
+  crw-r-----  1        0 /dev/rufs_bk03
+  brw-r-----  1        0 /dev/ufs_bk04
+  crw-r-----  1        0 /dev/rufs_bk04
+  brw-r-----  1        0 /dev/ufs_keystore
+  crw-r-----  1        0 /dev/rufs_keystore
+  brw-r-----  1        0 /dev/ufs_frp
+  crw-r-----  1        0 /dev/rufs_frp
+  brw-r-----  1        0 /dev/ufs_countrycode_a
+  crw-r-----  1        0 /dev/rufs_countrycode_a
+  brw-r-----  1        0 /dev/ufs_countrycode_b
+  crw-r-----  1        0 /dev/rufs_countrycode_b
+  brw-r-----  1        0 /dev/ufs_misc
+  crw-r-----  1        0 /dev/rufs_misc
+  brw-r-----  1        0 /dev/ufs_bk05
+  crw-r-----  1        0 /dev/rufs_bk05
+  brw-r-----  1        0 /dev/ufs_logfs
+  crw-r-----  1        0 /dev/rufs_logfs
+  brw-r-----  1        0 /dev/ufs_ffu
+  crw-r-----  1        0 /dev/rufs_ffu
+  brw-r-----  1        0 /dev/ufs_vm-persist
+  crw-r-----  1        0 /dev/rufs_vm-persist
+  brw-r-----  1        0 /dev/ufs_vm-bootsys_a
+  crw-r-----  1        0 /dev/rufs_vm-bootsys_a
+  brw-r-----  1        0 /dev/ufs_vm-bootsys_b
+  crw-r-----  1        0 /dev/rufs_vm-bootsys_b
+  brw-r-----  1        0 /dev/ufs_mbnconfig
+  crw-r-----  1        0 /dev/rufs_mbnconfig
+  brw-r-----  1        0 /dev/ufs_metadata
+  crw-r-----  1        0 /dev/rufs_metadata
+  brw-r-----  1        0 /dev/ufs_devinfo
+  crw-r-----  1        0 /dev/rufs_devinfo
+  brw-r-----  1        0 /dev/ufs_vbmeta_system_a
+  crw-r-----  1        0 /dev/rufs_vbmeta_system_a
+  brw-r-----  1        0 /dev/ufs_vbmeta_system_b
+  crw-r-----  1        0 /dev/rufs_vbmeta_system_b
+  brw-r-----  1        0 /dev/ufs_bk07
+  crw-r-----  1        0 /dev/rufs_bk07
+  brw-r-----  1        0 /dev/ufs_charger
+  crw-r-----  1        0 /dev/rufs_charger
+  brw-r-----  1        0 /dev/ufs_blackbox
+  crw-r-----  1        0 /dev/rufs_blackbox
+  brw-r-----  1        0 /dev/ufs_oops
+  crw-r-----  1        0 /dev/rufs_oops
+  brw-r-----  1        0 /dev/ufs_rawdump
+  crw-r-----  1        0 /dev/rufs_rawdump
+  brw-r-----  1        0 /dev/ufs_opcust
+  crw-r-----  1        0 /dev/rufs_opcust
+  brw-r-----  1        0 /dev/ufs_opconfig
+  crw-r-----  1        0 /dev/rufs_opconfig
+  brw-r-----  1        0 /dev/ufs_mem
+  crw-r-----  1        0 /dev/rufs_mem
+  brw-r-----  1        0 /dev/ufs_mtdblk
+  crw-r-----  1        0 /dev/rufs_mtdblk
+  brw-r-----  1        0 /dev/ufs_rescue
+  crw-r-----  1        0 /dev/rufs_rescue
+  brw-r-----  1        0 /dev/ufs_super
+  crw-r-----  1        0 /dev/rufs_super
+  brw-r-----  1        0 /dev/ufs_userdata
+  crw-r-----  1        0 /dev/rufs_userdata
+  brw-r-----  1        0 /dev/ufs_xbl_a
+  crw-r-----  1        0 /dev/rufs_xbl_a
+  brw-r-----  1        0 /dev/ufs_xbl_config_a
+  crw-r-----  1        0 /dev/rufs_xbl_config_a
+  brw-r-----  1        0 /dev/ufs_multiimgqti_a
+  crw-r-----  1        0 /dev/rufs_multiimgqti_a
+  brw-r-----  1        0 /dev/ufs_multiimgoem_a
+  crw-r-----  1        0 /dev/rufs_multiimgoem_a
+  brw-r-----  1        0 /dev/ufs_apdp
+  crw-r-----  1        0 /dev/rufs_apdp
+  brw-r-----  1        0 /dev/ufs_tme_seq_patch_a
+  crw-r-----  1        0 /dev/rufs_tme_seq_patch_a
+  brw-r-----  1        0 /dev/ufs_tme_fw_a
+  crw-r-----  1        0 /dev/rufs_tme_fw_a
+  brw-r-----  1        0 /dev/ufs_tme_config_a
+  crw-r-----  1        0 /dev/rufs_tme_config_a
+  brw-r-----  1        0 /dev/ufs_xbl_ac_config_a
+  crw-r-----  1        0 /dev/rufs_xbl_ac_config_a
+  brw-r-----  1        0 /dev/ufs_xbl_b
+  crw-r-----  1        0 /dev/rufs_xbl_b
+  brw-r-----  1        0 /dev/ufs_xbl_config_b
+  crw-r-----  1        0 /dev/rufs_xbl_config_b
+  brw-r-----  1        0 /dev/ufs_multiimgqti_b
+  crw-r-----  1        0 /dev/rufs_multiimgqti_b
+  brw-r-----  1        0 /dev/ufs_multiimgoem_b
+  crw-r-----  1        0 /dev/rufs_multiimgoem_b
+  brw-r-----  1        0 /dev/ufs_apdpb
+  crw-r-----  1        0 /dev/rufs_apdpb
+  brw-r-----  1        0 /dev/ufs_tme_seq_patch_b
+  crw-r-----  1        0 /dev/rufs_tme_seq_patch_b
+  brw-r-----  1        0 /dev/ufs_tme_fw_b
+  crw-r-----  1        0 /dev/rufs_tme_fw_b
+  brw-r-----  1        0 /dev/ufs_tme_config_b
+  crw-r-----  1        0 /dev/rufs_tme_config_b
+  brw-r-----  1        0 /dev/ufs_xbl_ac_config_b
+  crw-r-----  1        0 /dev/rufs_xbl_ac_config_b
+  brw-r-----  1        0 /dev/ufs_ALIGN_TO_128K_1
+  crw-r-----  1        0 /dev/rufs_ALIGN_TO_128K_1
+  brw-r-----  1        0 /dev/ufs_cdt
+  crw-r-----  1        0 /dev/rufs_cdt
+  brw-r-----  1        0 /dev/ufs_ddr
+  crw-r-----  1        0 /dev/rufs_ddr
+  brw-r-----  1        0 /dev/ufs_uefi_a
+  crw-r-----  1        0 /dev/rufs_uefi_a
+  brw-r-----  1        0 /dev/ufs_idmanager_a
+  crw-r-----  1        0 /dev/rufs_idmanager_a
+  brw-r-----  1        0 /dev/ufs_aop_a
+  crw-r-----  1        0 /dev/rufs_aop_a
+  brw-r-----  1        0 /dev/ufs_aop_config_a
+  crw-r-----  1        0 /dev/rufs_aop_config_a
+  brw-r-----  1        0 /dev/ufs_tz_a
+  crw-r-----  1        0 /dev/rufs_tz_a
+  brw-r-----  1        0 /dev/ufs_hyp_a
+  crw-r-----  1        0 /dev/rufs_hyp_a
+  brw-r-----  1        0 /dev/ufs_modem_a
+  crw-r-----  1        0 /dev/rufs_modem_a
+  brw-r-----  1        0 /dev/ufs_modemfirmware_a
+  crw-r-----  1        0 /dev/rufs_modemfirmware_a
+  brw-r-----  1        0 /dev/ufs_bluetooth_a
+  crw-r-----  1        0 /dev/rufs_bluetooth_a
+  brw-r-----  1        0 /dev/ufs_abl_a
+  crw-r-----  1        0 /dev/rufs_abl_a
+  brw-r-----  1        0 /dev/ufs_dsp_a
+  crw-r-----  1        0 /dev/rufs_dsp_a
+  brw-r-----  1        0 /dev/ufs_keymaster_a
+  crw-r-----  1        0 /dev/rufs_keymaster_a
+  brw-r-----  1        0 /dev/ufs_spuservice_a
+  crw-r-----  1        0 /dev/rufs_spuservice_a
+  brw-r-----  1        0 /dev/ufs_boot_a
+  crw-r-----  1        0 /dev/rufs_boot_a
+  brw-r-----  1        0 /dev/ufs_devcfg_a
+  crw-r-----  1        0 /dev/rufs_devcfg_a
+  brw-r-----  1        0 /dev/ufs_qupfw_a
+  crw-r-----  1        0 /dev/rufs_qupfw_a
+  brw-r-----  1        0 /dev/ufs_vbmeta_a
+  crw-r-----  1        0 /dev/rufs_vbmeta_a
+  brw-r-----  1        0 /dev/ufs_dtbo_a
+  crw-r-----  1        0 /dev/rufs_dtbo_a
+  brw-r-----  1        0 /dev/ufs_uefisecapp_a
+  crw-r-----  1        0 /dev/rufs_uefisecapp_a
+  brw-r-----  1        0 /dev/ufs_imagefv_a
+  crw-r-----  1        0 /dev/rufs_imagefv_a
+  brw-r-----  1        0 /dev/ufs_shrm_a
+  crw-r-----  1        0 /dev/rufs_shrm_a
+  brw-r-----  1        0 /dev/ufs_qtvm_dtbo_a
+  crw-r-----  1        0 /dev/rufs_qtvm_dtbo_a
+  brw-r-----  1        0 /dev/ufs_cpucp_a
+  crw-r-----  1        0 /dev/rufs_cpucp_a
+  brw-r-----  1        0 /dev/ufs_featenabler_a
+  crw-r-----  1        0 /dev/rufs_featenabler_a
+  brw-r-----  1        0 /dev/ufs_vendor_boot_a
+  crw-r-----  1        0 /dev/rufs_vendor_boot_a
+  brw-r-----  1        0 /dev/ufs_qmcs
+  crw-r-----  1        0 /dev/rufs_qmcs
+  brw-r-----  1        0 /dev/ufs_qweslicstore_a
+  crw-r-----  1        0 /dev/rufs_qweslicstore_a
+  brw-r-----  1        0 /dev/ufs_recovery_a
+  crw-r-----  1        0 /dev/rufs_recovery_a
+  brw-r-----  1        0 /dev/ufs_xbl_ramdump_a
+  crw-r-----  1        0 /dev/rufs_xbl_ramdump_a
+  brw-r-----  1        0 /dev/ufs_init_boot_a
+  crw-r-----  1        0 /dev/rufs_init_boot_a
+  brw-r-----  1        0 /dev/ufs_cpucp_dtb_a
+  crw-r-----  1        0 /dev/rufs_cpucp_dtb_a
+  brw-r-----  1        0 /dev/ufs_pvmfw_a
+  crw-r-----  1        0 /dev/rufs_pvmfw_a
+  brw-r-----  1        0 /dev/ufs_soccp_a
+  crw-r-----  1        0 /dev/rufs_soccp_a
+  brw-r-----  1        0 /dev/ufs_soccp_debug_a
+  crw-r-----  1        0 /dev/rufs_soccp_debug_a
+  brw-r-----  1        0 /dev/ufs_soccp_dcd_a
+  crw-r-----  1        0 /dev/rufs_soccp_dcd_a
+  brw-r-----  1        0 /dev/ufs_pdp_a
+  crw-r-----  1        0 /dev/rufs_pdp_a
+  brw-r-----  1        0 /dev/ufs_pdp_cdb_a
+  crw-r-----  1        0 /dev/rufs_pdp_cdb_a
+  brw-r-----  1        0 /dev/ufs_tz_ac_config_a
+  crw-r-----  1        0 /dev/rufs_tz_ac_config_a
+  brw-r-----  1        0 /dev/ufs_hyp_ac_config_a
+  crw-r-----  1        0 /dev/rufs_hyp_ac_config_a
+  brw-r-----  1        0 /dev/ufs_dcp_a
+  crw-r-----  1        0 /dev/rufs_dcp_a
+  brw-r-----  1        0 /dev/ufs_tz_qti_config_a
+  crw-r-----  1        0 /dev/rufs_tz_qti_config_a
+  brw-r-----  1        0 /dev/ufs_secretkeeper_a
+  crw-r-----  1        0 /dev/rufs_secretkeeper_a
+  brw-r-----  1        0 /dev/ufs_pvmfw_signed_a
+  crw-r-----  1        0 /dev/rufs_pvmfw_signed_a
+  brw-r-----  1        0 /dev/ufs_uefi_b
+  crw-r-----  1        0 /dev/rufs_uefi_b
+  brw-r-----  1        0 /dev/ufs_idmanager_b
+  crw-r-----  1        0 /dev/rufs_idmanager_b
+  brw-r-----  1        0 /dev/ufs_aop_b
+  crw-r-----  1        0 /dev/rufs_aop_b
+  brw-r-----  1        0 /dev/ufs_aop_config_b
+  crw-r-----  1        0 /dev/rufs_aop_config_b
+  brw-r-----  1        0 /dev/ufs_tz_b
+  crw-r-----  1        0 /dev/rufs_tz_b
+  brw-r-----  1        0 /dev/ufs_hyp_b
+  crw-r-----  1        0 /dev/rufs_hyp_b
+  brw-r-----  1        0 /dev/ufs_modem_b
+  crw-r-----  1        0 /dev/rufs_modem_b
+  brw-r-----  1        0 /dev/ufs_modemfirmware_b
+  crw-r-----  1        0 /dev/rufs_modemfirmware_b
+  brw-r-----  1        0 /dev/ufs_bluetooth_b
+  crw-r-----  1        0 /dev/rufs_bluetooth_b
+  brw-r-----  1        0 /dev/ufs_abl_b
+  crw-r-----  1        0 /dev/rufs_abl_b
+  brw-r-----  1        0 /dev/ufs_dsp_b
+  crw-r-----  1        0 /dev/rufs_dsp_b
+  brw-r-----  1        0 /dev/ufs_keymaster_b
+  crw-r-----  1        0 /dev/rufs_keymaster_b
+  brw-r-----  1        0 /dev/ufs_spuservice_b
+  crw-r-----  1        0 /dev/rufs_spuservice_b
+  brw-r-----  1        0 /dev/ufs_boot_b
+  crw-r-----  1        0 /dev/rufs_boot_b
+  brw-r-----  1        0 /dev/ufs_devcfg_b
+  crw-r-----  1        0 /dev/rufs_devcfg_b
+  brw-r-----  1        0 /dev/ufs_qupfw_b
+  crw-r-----  1        0 /dev/rufs_qupfw_b
+  brw-r-----  1        0 /dev/ufs_vbmeta_b
+  crw-r-----  1        0 /dev/rufs_vbmeta_b
+  brw-r-----  1        0 /dev/ufs_dtbo_b
+  crw-r-----  1        0 /dev/rufs_dtbo_b
+  brw-r-----  1        0 /dev/ufs_uefisecapp_b
+  crw-r-----  1        0 /dev/rufs_uefisecapp_b
+  brw-r-----  1        0 /dev/ufs_imagefv_b
+  crw-r-----  1        0 /dev/rufs_imagefv_b
+  brw-r-----  1        0 /dev/ufs_shrm_b
+  crw-r-----  1        0 /dev/rufs_shrm_b
+  brw-r-----  1        0 /dev/ufs_qtvm_dtbo_b
+  crw-r-----  1        0 /dev/rufs_qtvm_dtbo_b
+  brw-r-----  1        0 /dev/ufs_cpucp_b
+  crw-r-----  1        0 /dev/rufs_cpucp_b
+  brw-r-----  1        0 /dev/ufs_featenabler_b
+  crw-r-----  1        0 /dev/rufs_featenabler_b
+  brw-r-----  1        0 /dev/ufs_vendor_boot_b
+  crw-r-----  1        0 /dev/rufs_vendor_boot_b
+  brw-r-----  1        0 /dev/ufs_qweslicstore_b
+  crw-r-----  1        0 /dev/rufs_qweslicstore_b
+  brw-r-----  1        0 /dev/ufs_recovery_b
+  crw-r-----  1        0 /dev/rufs_recovery_b
+  brw-r-----  1        0 /dev/ufs_xbl_ramdump_b
+  crw-r-----  1        0 /dev/rufs_xbl_ramdump_b
+  brw-r-----  1        0 /dev/ufs_init_boot_b
+  crw-r-----  1        0 /dev/rufs_init_boot_b
+  brw-r-----  1        0 /dev/ufs_cpucp_dtb_b
+  crw-r-----  1        0 /dev/rufs_cpucp_dtb_b
+  brw-r-----  1        0 /dev/ufs_pvmfw_b
+  crw-r-----  1        0 /dev/rufs_pvmfw_b
+  brw-r-----  1        0 /dev/ufs_soccp_b
+  crw-r-----  1        0 /dev/rufs_soccp_b
+  brw-r-----  1        0 /dev/ufs_soccp_debug_b
+  crw-r-----  1        0 /dev/rufs_soccp_debug_b
+  brw-r-----  1        0 /dev/ufs_soccp_dcd_b
+  crw-r-----  1        0 /dev/rufs_soccp_dcd_b
+  brw-r-----  1        0 /dev/ufs_pdp_b
+  crw-r-----  1        0 /dev/rufs_pdp_b
+  brw-r-----  1        0 /dev/ufs_pdp_cdb_b
+  crw-r-----  1        0 /dev/rufs_pdp_cdb_b
+  brw-r-----  1        0 /dev/ufs_tz_ac_config_b
+  crw-r-----  1        0 /dev/rufs_tz_ac_config_b
+  brw-r-----  1        0 /dev/ufs_hyp_ac_config_b
+  crw-r-----  1        0 /dev/rufs_hyp_ac_config_b
+  brw-r-----  1        0 /dev/ufs_dcp_b
+  crw-r-----  1        0 /dev/rufs_dcp_b
+  brw-r-----  1        0 /dev/ufs_tz_qti_config_b
+  crw-r-----  1        0 /dev/rufs_tz_qti_config_b
+  brw-r-----  1        0 /dev/ufs_secretkeeper_b
+  crw-r-----  1        0 /dev/rufs_secretkeeper_b
+  brw-r-----  1        0 /dev/ufs_pvmfw_signed_b
+  crw-r-----  1        0 /dev/rufs_pvmfw_signed_b
+  brw-r-----  1        0 /dev/ufs_efisp
+  crw-r-----  1        0 /dev/rufs_efisp
+  brw-r-----  1        0 /dev/ufs_toolsfv
+  crw-r-----  1        0 /dev/rufs_toolsfv
+  brw-r-----  1        0 /dev/ufs_gsort
+  crw-r-----  1        0 /dev/rufs_gsort
+  brw-r-----  1        0 /dev/ufs_storsec
+  crw-r-----  1        0 /dev/rufs_storsec
+  brw-r-----  1        0 /dev/ufs_uefivarstore
+  crw-r-----  1        0 /dev/rufs_uefivarstore
+  brw-r-----  1        0 /dev/ufs_secdata
+  crw-r-----  1        0 /dev/rufs_secdata
+  brw-r-----  1        0 /dev/ufs_mdcompress
+  crw-r-----  1        0 /dev/rufs_mdcompress
+  brw-r-----  1        0 /dev/ufs_connsec
+  crw-r-----  1        0 /dev/rufs_connsec
+  brw-r-----  1        0 /dev/ufs_tzsc
+  crw-r-----  1        0 /dev/rufs_tzsc
+  brw-r-----  1        0 /dev/ufs_spunvm
+  crw-r-----  1        0 /dev/rufs_spunvm
+  brw-r-----  1        0 /dev/ufs_xbl_sc_test_mode
+  crw-r-----  1        0 /dev/rufs_xbl_sc_test_mode
+  brw-r-----  1        0 /dev/ufs_xbl_sc_logs
+  crw-r-----  1        0 /dev/rufs_xbl_sc_logs
+  brw-r-----  1        0 /dev/ufs_dpm
+  crw-r-----  1        0 /dev/rufs_dpm
+  brw-r-----  1        0 /dev/ufs_ALIGN_TO_128K_2
+  crw-r-----  1        0 /dev/rufs_ALIGN_TO_128K_2
+  brw-r-----  1        0 /dev/ufs_bk51
+  crw-r-----  1        0 /dev/rufs_bk51
+  brw-r-----  1        0 /dev/ufs_modemst1
+  crw-r-----  1        0 /dev/rufs_modemst1
+  brw-r-----  1        0 /dev/ufs_modemst2
+  crw-r-----  1        0 /dev/rufs_modemst2
+  brw-r-----  1        0 /dev/ufs_fsg
+  crw-r-----  1        0 /dev/rufs_fsg
+  brw-r-----  1        0 /dev/ufs_fsc
+  crw-r-----  1        0 /dev/rufs_fsc
+  brw-r-----  1        0 /dev/ufs_persist
+  crw-r-----  1        0 /dev/rufs_persist
+  brw-r-----  1        0 /dev/ufs_darwin
+  crw-r-----  1        0 /dev/rufs_darwin
+  crw-rw-rw-  1        0 /dev/hakios-audio
+  crw-rw-rw-  1        0 /dev/hakios-haptic
+  crw-rw-rw-  1        0 /dev/hakios-torch
+[ ok ] devfs is mounted on /dev
+[ ok ] /dev/zero
+[ ok ] /dev/null
+  /dev/random: 42 bf 76 ff d7 06 3d f2 65 96 82 a0 26 fc e7 f4
+[ ok ] /dev/random
+
+-- time --
+mpss: the modem (mpss=1): booting it
+mpss: 0x84a00000 (0x5500000 bytes) to the modem: 0, 0
+mpss: 0x89f00000 (0xa80000 bytes) to the modem: 0, 0
+mpss: rails cx.lvl 384, mss.lvl 320: voted
+mpss: mpss_xo: xo.lvl=0x300e0 mx.lvl=0x30010 mxc.lvl=0x300a0 SH5=0x5000c MC4=0x5005c
+mpss: rails xo.lvl 128, mx.lvl 384: voted
+mpss: rails mxc.lvl 384, cx.lvl 384: voted
+mpss: AOP: told
+mpss: our SMP2P item (428) at 0x81de9070, filled in; the modem's SMP2P doorbell rung
+mpss: modem_dtb: 1 segments, 86740 bytes written, 0 cleared, 0 words read back wrong
+mpss: modem_dtb: authenticated and started (PAS 0x26): 0, 0
+bt-uart: PERI version before: 25 bytes: 34 00 ff 15 f0 01 01 f0 ff 00 05 00 21 00 00 00 58 6d 00 02 00 02 21 40 ff 
+bt-uart: PERI arbitration: 12 bytes: 34 00 ff 08 f0 01 01 f0 ff 00 08 00 
+  slept 200 ms, the clock advanced 205 ms
+[ ok ] sleep and wall clock agree
+
+=== 38 checks, 0 failed ===
+init: library insertion: /hakios/lib/libhakios.dylib backboardd containermanagerd containermanagerd_system;/hakios/lib/libhakios-sb.dylib SpringBoard;/hakios/lib/libhakios-island.dylib SpringBoard;/hakios/lib/libhakios-cellular.dylib SpringBoard Preferences;/hakios/lib/libhakios-volume.dylib SpringBoard;/hakios/lib/libhakios-installer.dylib SpringBoard;/hakios/lib/libhakios-homescreen.dylib SpringBoard;/hakios/lib/libhakios-tweakprefs.dylib Preferences;/hakios/lib/libhakios-passcode.dylib SpringBoard Preferences;/hakios/lib/libhakios-faceid.dylib SpringBoard Preferences;/hakios/lib/libhakios-iconagent.dylib iconservicesagent Preferences;/hakios/lib/libhakios-statusbar.dylib ActivityMessagesApp AegirProxyApp AnimojiStickers AppStore AppleTV AppleVisionProApp Books Bridge BusinessExtensionsWrapper Calculator Camera Compass Contacts EmojiPoster FTMInternal FaceTime Files FindMy Fitness Freeform Games GradientPoster HashtagImages Health Home ImagePlaygroundPosterApp Jellyfish Journal KaleidoscopePosterApp Magnifier Maps Measure MobileCal MobileMail MobileNotes MobilePhone MobileSMS MobileSafari MobileStore MobileTimer Music News Passbook Passwords Photos Podcasts Preferences Preview PreviewShell PridePosterApp Reminders SequoiaTranslator Shortcuts Sidecar SiriApp StickersUltra Stocks TVRemote Tips UnityPosterApp VoiceMemos Weather WeatherPosterApp Web;/hakios/lib/libhakios-tweaks.dylib Sileo /containers/Bundle/Application/ /var/jb/Applications/ /jb-rw/procursus/Applications/ ActivityMessagesApp AegirProxyApp AnimojiStickers AppStore AppleTV AppleVisionProApp Books Bridge BusinessExtensionsWrapper Calculator Camera Compass Contacts EmojiPoster FTMInternal FaceTime Files FindMy Fitness Freeform Games GradientPoster HashtagImages Health Home ImagePlaygroundPosterApp Jellyfish Journal KaleidoscopePosterApp Magnifier Maps Measure MobileCal MobileMail MobileNotes MobilePhone MobileSMS MobileSafari MobileStore MobileTimer Music News Passbook Passwords Photos Podcasts Preferences Preview PreviewShell PridePosterApp Reminders SequoiaTranslator Shortcuts Sidecar SiriApp StickersUltra Stocks TVRemote Tips UnityPosterApp VoiceMemos Weather WeatherPosterApp Web;/hakios/lib/libhakios-app.dylib Sileo;/hakios/lib/libhakios-sms.dylib imagent MessagesBlastDoorService UnknownSendersBlastDoorService MobileSMS;/hakios/lib/libhakios-bt.dylib bluetoothd audiomxd;/hakios/lib/libhakios-followup.dylib SpringBoard Preferences appleaccountd accountsd akd;/hakios/lib/libhakios-name.dylib lockdownd;/hakios/lib/libhakios-name-settings.dylib Preferences;/hakios/lib/libhakios-poster.dylib PosterBoard;/hakios/lib/libhakios-snapformat.dylib PosterBoard Preferences SpringBoard CollectionsPoster EmojiPosterExtension GradientPosterExtension MercuryPosterExtension PhotosPosterProvider AegirPoster ClockPosterExtension InfographPoster AmbientPhotoFramePosterProvider AvatarPosterExtension;/hakios/lib/libhakios-heicpng.dylib PosterBoard PhotosPosterProvider;/hakios/lib/libhakios-posterhost.dylib Preferences SpringBoard PosterBoard;/hakios/lib/libhakios-wallpaper.dylib CollectionsPoster;/hakios/lib/libhakios-backlight.dylib SpringBoard;/hakios/lib/libhakios-brightness.dylib SpringBoard backboardd Preferences;/hakios/lib/libhakios-capture.dylib cameracaptured;/hakios/lib/libhakios-camapp.dylib Camera;/hakios/lib/libhakios-files.dylib Files com.apple.DocumentManager.Service;/hakios/lib/liblocationd-silo.dylib locationd;/hakios/lib/libhakios-wifid.dylib wifid;/hakios/lib/libhakios-store.dylib appstored amsaccountsd AppStore accountsd jetpackassetd itunesstored storekitd;/hakios/lib/libhakios-mescal.dylib AppStore appstored itunesstored storekitd amsaccountsd weatherd com.apple.weatherkit.authservice Weather WeatherWidget;/hakios/lib/libhakios-appleaccount.dylib appleaccountd;/hakios/lib/libhakios-accountpane.dylib Preferences;/hakios/lib/libhakios-oslog.dylib jetpackassetd wifid;/hakios/lib/libhakios-storeget.dylib AppStore;/hakios/lib/libstdc++.6.dylib ShadowTrackerExtra;/hakios/lib/libhakios-motion.dylib Compass Maps Measure GenshinImpact ShadowTrackerExtra;/hakios/lib/libhakios-assistantd.dylib assistantd;/hakios/lib/libhakios-calls.dylib callservicesd InCallService;/hakios/lib/libhakios-spotlight.dylib spotlightknowledged spotlightknowledged.updater spotlightknowledged.graph
+init: up to 32768 vnodes
+
+=== /hakios/etc/rc ===
+
+$ exec /sbin/launchd.darwin
+Darwin Ignition Sequence Version 1.0.0: Sat Nov 14 16:16:52 PST 2026; root:libignition-64~30659/libignition_core/RELEASE_ARM64E
+libignition: 1: arguments           :
+libignition: 1:   ignition level    : 0x5
+libignition: 1:   force dylib root  : 0x0
+libignition: 1:   halt after stage  : n/a
+libignition: 1: ignition blob not available
+libignition: 1: configuration         :
+libignition: 1:   program             : launchd.darwin
+libignition: 1:   os environment      : n/a
+libignition: 1:   rd                  : n/a
+libignition: 1:   arp0                : n/a
+libignition: 1:   rp                  : n/a
+libignition: 1:   pivot src           : n/a
+libignition: 1:   root ramdisk        : 0x0
+libignition: 1:   restore             : 0x0
+libignition: 1:   root device info    : 0x0
+libignition: 1:   can haz debugger    : 0x1
+libignition: 1:   rootfs mount flags  : 0x4005001
+libignition: 1:   ecid                : 0x0
+libignition: 1:   hardware target     : n104ap
+libignition: 1:   initproc            : 0x1
+libignition: 1:   single user         : 0x0
+libignition: 1:   userspace reboot    : 0x0
+libignition: 1:   secure boot level   : 0x0
+libignition: 1:   os version          : n/a
+libignition: 1: parameters          :
+libignition: 1:   version           : 0x1
+libignition: 1:   argc              : 0x1
+libignition: 1:   log fd            : 0xffffffffffffffff
+libignition: 1:   platform          : 0x2
+libignition: 1: boot spec           :
+libignition: 1:   name              : local
+libignition: 1:   stage count       : 0x7
+libignition: 1:        hello: commence primary ignition
+libignition: 1:        hello: hello from launchd.darwin.1
+libignition: 1:      preboot: mounting preboot
+libignition: 1: failed to lookup preboot: 25
+libignition: 1:      preboot: failed to get preboot device: 25
+libignition: 1:      preboot: ignition failed: 25
+libignition: 1: ignition boot failed: 25
+dyld[1]: ignite() returned 25
+dyld[1]: result from check_np(): -1, errno 12
+scmi-perf: domain 1: level 28 written into its fast channel (it reads 28)
+dyld[1]: dyld cache mapped system-wide: customer, auth GOTs: unmapped
+com.apple.xpc.launchd|2026-12-29 17:43:45.562682 <Notice>: hello, launchd UUID: ED03D231-C47D-3F71-BEC8-D9A7D8A6E2BC
+com.apple.xpc.launchd|2026-12-29 17:43:45.579846 <Notice>: no mach port for persistent services: 2
+com.apple.xpc.launchd|2026-12-29 17:43:45.579858 <Notice>: Darwin Bootstrapper Version 7.0.0: Sat Nov 14 19:07:11 PST 2026; root:libxpc_executables-3298.60.20~72/launchd/RELEASE_ARM64E
+com.apple.xpc.launchd|2026-12-29 17:43:45.579926 <Notice>: boot-args = debug=0x8 lowdma=0xb38d6000 lowdma_mb=128        ufs_shared_pa=0x00000000e86ca000 bootcpu=1 cpus=7 core0_doze=0 ufs=2 ufs_write=1 var_flash=ufs root_apfs=ufs_darwin untethered=1 gpu=1 metal=1 metal_m2v=1 backlight=2 backlight_dma=1 vbat=1 torch=3 park_small=0 m2v_block=16 m2v_pools=96 buttons=1 touchscreen=1 scmi_perf=2 island=2622 nw=1 nw_pk=1 nw_pk_cc=0 cell=1 mpss_xo=1 modem_ipa_routes=16 adsp=1 spk=1 adsp_llcc=1 adsp_lnoc=1 adsp_xo=1 bt=2 battmgr=0 haptic=5 identity=a2d48c3df2e40a7a launchd_unsecure_cache=1 thermal=2 tu_gen8=63 adsp_mic_ios=2 gpu_fair_ms=16
+com.apple.xpc.launchd|2026-12-29 17:43:45.581734 (system) <Notice>: entering ondemand mode
+com.apple.xpc.launchd|2026-12-29 17:43:45.586138 (system) <Notice>: created
+com.apple.xpc.launchd|2026-12-29 17:43:45.586711 (exclaves-boot) <Notice>: Doing boot task
+com.apple.xpc.launchd|2026-12-29 17:43:45.586772 (fsck) <Notice>: Doing boot task
+scmi-perf: domain 1: level 27 written into its fast channel (it reads 27)
+failed to get filesystem info
+fsck: not booting main or diagnostic OS. Skipping fsck on OS container
+com.apple.xpc.launchd|2026-12-29 17:43:45.657900 (mount-phase-1) <Notice>: Doing boot task
+failed to get filesystem info
+failed to get filesystem info
+mount: data volume missing, but not required in env: 0
+com.apple.xpc.launchd|2026-12-29 17:43:45.725001 (data-protection) <Notice>: Doing boot task
+init_data_protection: No SEP present on this device
+com.apple.xpc.launchd|2026-12-29 17:43:45.756519 (finish-obliteration) <Notice>: Doing boot task
+scmi-perf: domain 1: level 22 written into its fast channel (it reads 22)
+Tue Dec 29 17:43:45 2026: <unknown mode>: runningInternalBuild_block_invoke: Running on an Customer build according to OS variant [gF: 0x0000000000000000]
+Obliterator: In INIT check
+Tue Dec 29 17:43:45 2026: <unknown mode>: checkOblitNVRAMkey: IORegistryEntryGetProperty failed, may be does not exist [gF: 0x0000000000000000]
+Obliterator: No obliteration needed, continue booting, returning 0
+com.apple.xpc.launchd|2026-12-29 17:43:45.818724 (detect-installed-roots) <Notice>: Doing boot task
+com.apple.xpc.launchd|2026-12-29 17:43:45.818770 <Notice>: No cookie from system volume
+com.apple.xpc.launchd|2026-12-29 17:43:45.818807 <Notice>: No cookie: /private/preboot/64E793D8A6BB37F668192E348CBF10714640158E812A6E62E8A6DE2C6D3DC98E3985A74F51181FDC57B8EFCF7B236132/.roots-installed
+com.apple.xpc.launchd|2026-12-29 17:43:45.818815 (select-boot-mode) <Notice>: Doing boot task
+com.apple.xpc.launchd|2026-12-29 17:43:45.818820 (commit-boot-mode) <Notice>: Doing boot task
+com.apple.xpc.launchd|2026-12-29 17:43:45.818824 <Notice>: boot-mode committed: (null)
+com.apple.xpc.launchd|2026-12-29 17:43:45.818829 (restore-datapartition) <Notice>: Doing boot task
+com.apple.xpc.launchd|2026-12-29 17:43:45.819008 (restore-datapartition) <Notice>: optional boot task not present
+com.apple.xpc.launchd|2026-12-29 17:43:45.819017 (mount-phase-2) <Notice>: Doing boot task
+failed to get filesystem info
+failed to get filesystem info
+mount: data volume missing, but not required in env: 0
+delete_MB_snapshots:1983: Failed to get snapshot list - Operation not supported. Ignoring...
+boot_is_darwinos_ramdisk:1408: failed to look up hw.osenvironment: Invalid argument(22)
+create_and_register_exclave_path_if_needed:890: Skipping the registration of the exclaves writable storage
+handle_overprovisioning:1652: Couldn't get whole media size: -536870208
+mount_phase_two:2362: Overprovision setup failed - error e00002c0 (errno 6). Ignoring...
+com.apple.xpc.launchd|2026-12-29 17:43:45.837426 (init-with-data-volume) <Notice>: Doing boot task
+com.apple.xpc.launchd|2026-12-29 17:43:45.838634 (fixup-mobile-tmp) <Notice>: Doing boot task
+com.apple.xpc.launchd|2026-12-29 17:43:45.838652 (fixup-mobile-tmp) <Notice>: /private/var/mobile/tmp already exists, skipping
+com.apple.xpc.launchd|2026-12-29 17:43:45.838663 (fixup-mobile-tmp) <Notice>: Finished boot task
+com.apple.xpc.launchd|2026-12-29 17:43:45.838670 (MSUEarlyBootTask) <Notice>: Doing boot task
+MSUEarlyBootTask: MSUEarlyBootTask running
+MSUEarlyBootTask running in normal env
+main: Content from the ramdisk will be present at /private/var/MobileSoftwareUpdate//64e793d8a6bb37f668192e348cbf10714640158e812a6e62e8a6de2c6d3dc98e3985a74f51181fdc57b8efcf7b236132-MSUData if it exists
+MSUEarlyBootTask: Set up ACL on log folder
+MSUEarlyBootTas: Set up ACL on log file
+com.apple.xpc.launchd|2026-12-29 17:43:45.889859 (MobileAssetEarlyBootTask) <Notice>: Doing boot task
+com.apple.xpc.launchd|2026-12-29 17:43:45.890807 (fips) <Notice>: Doing boot task
+About to call the FIPS_POST function in the corecrypto.dylib
+Tracing: disabled
+FIPSPOST_USER [906578736] fipspost_post:218: [FIPSPOST][Module-ID] Apple corecrypto Module v27.0 [Apple ARM, User, Software, SL1, N/A]
+FIPSPOST_USER [906630219] fipspost_run_post:107: PASSED: (2 ms) - fipspost_post_hmac
+FIPSPOST_USER [906699757] fipspost_run_post:107: PASSED: (3 ms) - fipspost_post_integrity
+FIPSPOST_USER [906721481] fipspost_run_post:107: PASSED: (1 ms) - fipspost_post_indicator
+FIPSPOST_USER [906721554] fipspost_run_post:107: PASSED: (0 ms) - fipspost_post_aes_ecb
+FIPSPOST_USER [906721606] fipspost_run_post:107: PASSED: (0 ms) - fipspost_post_aes_cbc
+FIPSPOST_USER [906737390] fipspost_run_post:107: PASSED: (0 ms) - fipspost_post_rsa_sig
+FIPSPOST_USER [906780135] fipspost_run_post:107: PASSED: (2 ms) - fipspost_post_ecdsa
+FIPSPOST_USER [906782181] fipspost_run_post:107: PASSED: (0 ms) - fipspost_post_ecdh
+FIPSPOST_USER [906782261] fipspost_run_post:107: PASSED: (0 ms) - fipspost_post_aes_ccm
+FIPSPOST_USER [906782330] fipspost_run_post:107: PASSED: (0 ms) - fipspost_post_aes_gcm
+FIPSPOST_USER [906782396] fipspost_run_post:107: PASSED: (0 ms) - fipspost_post_aes_cmac
+FIPSPOST_USER [906782752] fipspost_run_post:107: PASSED: (0 ms) - fipspost_post_hkdf
+FIPSPOST_USER [906874040] fipspost_run_post:107: PASSED: (4 ms) - fipspost_post_pbkdf
+FIPSPOST_USER [906874494] fipspost_run_post:107: PASSED: (0 ms) - fipspost_post_drbg_hmac
+FIPSPOST_USER [906874699] fipspost_run_post:107: PASSED: (0 ms) - fipspost_post_kdf_ctr
+FIPSPOST_USER [906874760] fipspost_run_post:107: PASSED: (0 ms) - fipspost_post_kdf_ctr_cmac
+FIPSPOST_USER [906874824] fipspost_run_post:107: PASSED: (0 ms) - fipspost_post_aes_xts
+FIPSPOST_USER [906874911] fipspost_run_post:107: PASSED: (0 ms) - fipspost_post_drbg_ctr
+FIPSPOST_USER [906926092] fipspost_run_post:107: PASSED: (2 ms) - fipspost_post_ffdh
+FIPSPOST_USER [906958064] fipspost_run_post:107: PASSED: (1 ms) - fipspost_post_rsa_enc_dec
+FIPSPOST_USER [906958166] fipspost_run_post:107: PASSED: (0 ms) - fipspost_post_shake
+FIPSPOST_USER [906969515] fipspost_run_post:107: PASSED: (0 ms) - fipspost_post_mlkem
+FIPSPOST_USER [907020097] fipspost_run_post:107: PASSED: (2 ms) - fipspost_post_mldsa
+FIPSPOST_USER [907020145] fipspost_post:229: all tests PASSED (22 ms)
+Returned from calling the FIPS_POST function in the corecrypto.dylib: result = true
+com.apple.xpc.launchd|2026-12-29 17:43:45.920634 (keybag) <Notice>: Doing boot task
+17:43:45:905: [MobileAssetEarlyBootTask]: ============================Running after reboot============================
+17:43:45:968: [MobileAssetEarlyBootTask]: Failed to determine size of buffer to read OSEnvironement value(Invalid argument). Assuming running in normal mode
+17:43:45:968: [MobileAssetEarlyBootTask]: Attempting to graft secure assets from previous boot session
+17:43:45:970: [MobileAssetEarlyBootTask]: Attempting to graft secure assets from last boot session
+
+****** IN MKB_INIT ****
+MKB_INIT: Could not open /private/var/keybags/systembag.kb: No such file or directory
+MKB_INIT: Could not open /private/var/keybags/systembag.kb: No such file or directory
+-MKB_INIT: Unable to load /private/var/keybags/systembag.kb
+MKB_INIT: Failed to validate keybag file: -1, 0
+MKB_INIT: Could not open /private/var/keybags/systembag.kb.writing: No such file or directory
+MKB_INIT: Unable to load /private/var/keybags/systembag.kb.writing
+iInMKB_INIT: Failed to validate keybag file: -1
+MKB_INIT: Can't load secure keybag Object: -8
+MKB_INIT: Unable to load keybag with Crypto: -8
+17:43:45:973: [MobileAssetEarlyBootTask]: Unable to determine boot plist from previous boot. Skipping grafting: Error Domain=SecureMobileAssetErrorDomain Code=-4 "MA repo path does not exist." UserInfo={NSDebugDescription=MA repo path does not exist.}
+
+17:43:45:974: [MobileAssetEarlyBootTask]: Failed to graft secure assets from previous boot session
+17:43:45:974: [MobileAssetEarlyBootTask]: ============================Run completed============================
+ngMKB_INIT: dt = -8, bootarg = 0
+MKB_INIT: mount is with NO CPROTECT:0x4001000 on  (/private/var/)
+MKB_INIT: mount point (/private/var/) does not support Data Protection
+MKB_INIT: Setup allow list:
+mount point (/private/var) does not support Data Protection****** DONE MKB_INIT ****
+com.apple.xpc.launchd|2026-12-29 17:43:45.977818 (usermanagerd) <Notice>: Doing boot task
+****** IN UMD_INIT ****
+****** IN UMD_INIT ****
+****** STARTING EARLYBOOT SETUP ****
+****** DONE EARLYBOOT SETUP ****
+****** DONE UMD_INIT ****
+com.apple.xpc.launchd|2026-12-29 17:43:46.030016 (dirs_cleaner) <Notice>: Doing boot task
+com.apple.xpc.launchd|2026-12-29 17:43:46.034399 (dirs_cleaner-usr) <Notice>: Skipping boot-task
+com.apple.xpc.launchd|2026-12-29 17:43:46.034447 <Notice>: launchd logging initialized. name: com.apple.xpc.launchd pid: 1
+com.apple.xpc.launchd|2026-12-29 17:43:46.035327 (xpcroleaccountd) <Notice>: Doing boot task
+com.apple.xpc.launchd|2026-12-29 17:43:46.041473 (init_featureflags) <Notice>: Doing boot task
+com.apple.xpc.launchd|2026-12-29 17:43:46.150268 (auearlyboot) <Notice>: Doing boot task
+auearlyboot: -[FudEarlyBoot doFUDEarlyBoot:](): Starting Early Boot
+auearlyboot: -[AppleFirmwareUpdateController getEarlyBootListInternal:]: Pending critical earlyBoot entries (
+)
+auearlyboot: No Early Boot Accessories
+auearlyboot: -[FudEarlyBoot calculateTimeTakenForEarlyBootEntries] Time Taken to wait for critical earlyBoot entries: 0.000000 sec
+auearlyboot: -[FudEarlyBoot doFUDEarlyBoot:](): End Early Boot
+auearlyboot: Exitng Early Boot
+com.apple.xpc.launchd|2026-12-29 17:43:46.168296 (aidearlyboot) <Notice>: Doing boot task
+aidearlyboot: Starting Accessory Firmware Updater Early Boot
+aidearlyboot: -[AIDEarlyBoot run:](): Starting Early Boot
+aidearlyboot: -[AIDFirmwareUpdateController getEarlyBootListInternal:]: Pending critical earlyBoot entries (
+)
+aidearlyboot: -[AIDFirmwareUpdateController getEarlyBootList:]_block_invoke: Earlyboot List: (
+)
+aidearlyboot: No Early Boot Accessories
+aidearlyboot: -[AIDEarlyBoot calculateTimeTakenForEarlyBootEntries] Time Taken to wait for critical earlyBoot entries: 0.000000 sec
+aidearlyboot: -[AIDEarlyBoot run:](): End Early Boot
+aidearlyboot: Exitng Early Boot
+com.apple.xpc.launchd|2026-12-29 17:43:46.176952 (tzinit) <Notice>: Doing boot task
+tzinit: Unable to locate data; resetting to system partition: No such file or directory
+com.apple.xpc.launchd|2026-12-29 17:43:46.185418 (finish-restore) <Notice>: Doing boot task
+com.apple.xpc.launchd|2026-12-29 17:43:46.191160 (finish-demo-restore) <Notice>: Doing boot task
+com.apple.xpc.launchd|2026-12-29 17:43:46.200509 (sysstatuscheck) <Notice>: Doing boot task
+com.apple.xpc.launchd|2026-12-29 17:43:46.205492 (prng_seedctl) <Notice>: Doing boot task
+kern.prng.user_reseed_count: (-1) (2) No such file or directory
+failed to load virtual random: (-147) (-536870212)
+com.apple.xpc.launchd|2026-12-29 17:43:46.209451 (launchd_cache_loader) <Notice>: Doing boot task
+0 Found valid port: 7683 Valid: 1
+1 Found valid port: 0 Valid: 0
+2 Found valid port: 0 Valid: 0
+Using default cache paths
+Code: /System/Library/xpc/launchd.plist Sig: /System/Library/xpc/launchd.plist.sig
+Using unsecure cache: /System/Library/xpc/launchd.plist
+Trying to send bytes to launchd: 7683 16384
+Sending validated cache to launchd
+Cache sent to launchd successfully
+com.apple.xpc.launchd|2026-12-29 17:43:46.223394 (workload-properties-init) <Notice>: Doing boot task
+com.apple.xpc.launchd|2026-12-29 17:43:46.223428 (init-exclavekit) <Notice>: Doing boot task
+mpss: modem: 26 segments, 67266341 bytes written, 51419 cleared, 0 words read back wrong
+mpss: mpss_xo: re-voted rails+BCMs right before PAS 0x4
+mpss: modem: authenticated and started (PAS 0x4): 0, 0
+mpss: mwatch: +0 ms: the modem's state 0
+mpss: ipa: the IPA's clock and way to memory (BCM IP0, SN3): voted on
+mpss: smmu: sCR0 0x2f0406 (USFCFG 1, CLIENTPD 0), sGFSR 0, IDR0 0x4c017e74: 116 stream matches
+com.apple.xpc.launchd|2026-12-29 17:43:46.602120 (boot) <Notice>: Early boot complete. Continuing system boot.
+mpss: smmu: 0:0x540/0>cb0(0x1f000) 1:0x60/0>cb1(0x1f000) 2:0x800/0x2>cb2(0x1f000) 3:0x40/0>cb3(0x1f000) 4:0xc0/0>cb4(0x1f000) 5:0xb6/0>cb5(0x1f000) 6:0xa3/0>cb5(0x1f000) 114:0x523/0>cb80(0x1f351) 115:0x536/0>cb80(0x1f351)
+mpss: smmu: 9 valid stream matches
+mpss: ipa: THE SMMU IS ABOUT TO BE WRITTEN: context 6 gets our tables (root 0x8df968000: DDR from 0x80000000 as it is, 1 GB, and the SoC's memory at 0x14600000) and match registers 7 and 8 send streams 0x4a0 and 0x4a2 through it (before: smr 0 s2cr 0x20000, smr 0 s2cr 0x20000, sctlr 0x32e72714)
+mpss: ipa: THE IPA'S STREAMS GO THROUGH CONTEXT 6 OF THE SMMU, with our tables (match registers 7 and 8)
+mpss: ipa: right after its context: the SMMU has refused the IPA nothing (context 6)
+mpss: ipa_fws: 3 segments, 19584 bytes written, 14568 cleared, 0 words read back wrong
+mpss: ipa_fws: authenticated and started (PAS 0xf): 0, 0
+mpss: ipa: its firmware (ipa_fws, image 15, at 0x99590000): LOADED AND STARTED
+mpss: smmu: after the IPA's firmware: +0 ms, 0 global faults so far
+exec: SpringBoard gets DYLD_INSERT_LIBRARIES=/hakios/lib/libhakios-sb.dylib:/hakios/lib/libhakios-island.dylib:/hakios/lib/libhakios-cellular.dylib:/hakios/lib
+=== /hakios/etc/rc.jobs ===
+
+$ /usr/local/sapd >> /var/sapd.log &
+
+$ /var/jb/bin/sh /hakios/bin/seed-ipas.sh &
+
+$ /var/jb/bin/sh /hakios/bin/gallery-tiles-reset.sh &
+/var/jb/bin/sh: No such file or directory
+
+$ /var/jb/bin/sh /hakios/bin/wallpaper-reset.sh &
+/var/jb/bin/sh: No such file or directory
+
+$ /hakios/bin/jbsetup boot &
+
+$ /hakios/bin/net_test namewatch &
+/var/jb/bin/sh: No such file or directory
+
+$ /hakios/bin/icloud_label &
+
+$ /hakios/bin/var_store watch &
+
+$ /hakios/bin/mg_extra -w 300 island-boot &
+exec: lockdownd gets DYLD_INSERT_LIBRARIES=/hakios/lib/libhakios-name.dylib
+
+$ /hakios/bin/net_test cell &
+var_store: not asked to keep the data volume (var_store=1): nothing to watch
+exec: containermanagerd gets DYLD_INSERT_LIBRARIES=/hakios/lib/libhakios.dylib
+
+$ /hakios/bin/net_test name &
+exec: backboardd gets DYLD_INSERT_LIBRARIES=/hakios/lib/libhakios.dylib:/hakios/lib/libhakios-brightness.dylib
+
+$ /bin/sleep 35
+exec: bluetoothd gets DYLD_INSERT_LIBRARIES=/hakios/lib/libhakios-bt.dylib
+/bin/sleep: No such file or directory
+[exit status 127]
+
+$ /bin/ps -A -o pid=,comm= | while read p c; do
+hakios: icloud-label cache reset: already done (/private/var/hakios/icloud-label.done)
+distnoted(48,0x209e32880) malloc: Maximum magazines set to 1
+ps: illegal argument: |
+usage: ps [-AaCcEefhjlMmrSTvwXx] [-O fmt | -o fmt] [-G gid[,gid...]]
+          [-g grp[,grp...]] [-u [uid,uid...]]
+          [-p pid[,pid...]] [-t tty[,tty...]] [-U user[,user...]]
+       ps [-L]
+[exit status 1]
+
+$ case "$c" in
+case: No such file or directory
+[exit status 127]
+
+$ *wifid*|*locationd*|*parsed*) kill -STOP "$p" 2>/dev/null || true ;;
+*wifid*|*locationd*|*parsed*): No such file or directory
+[exit status 127]
+
+$ esac
+esac: No such file or directory
+[exit status 127]
+
+$ done
+done: No such file or directory
+[exit status 127]
+
+$ /bin/sleep 2
+/bin/sleep: No such file or directory
+[exit status 127]
+
+$ echo ""
+echo: No such file or directory
+[exit status 127]
+
+$ echo ""
+echo: No such file or directory
+[exit status 127]
+
+$ echo "================ PUDDING DISPLAY DIAG ================"
+echo: No such file or directory
+[exit status 127]
+
+$ /bin/ps -A -o pid,ppid,time,comm | while read p pp t c; do
+ps: illegal argument: |
+usage: ps [-AaCcEefhjlMmrSTvwXx] [-O fmt | -o fmt] [-G gid[,gid...]]
+          [-g grp[,grp...]] [-u [uid,uid...]]
+          [-p pid[,pid...]] [-t tty[,tty...]] [-U user[,user...]]
+       ps [-L]
+[exit status 1]
+
+$ case "$c" in
+case: No such file or directory
+[exit status 127]
+
+$ *COMM*|*backboardd*|*SpringBoard*|*PosterBoard*|*lsd*|*iconservices*|*WindowServer*)
+*COMM*|*backboardd*|*SpringBoard*|*PosterBoard*|*lsd*|*iconservices*|*WindowServer*): No such file or directory
+[exit status 127]
+
+$ echo "$p $pp $t $c" ;;
+echo: No such file or directory
+[exit status 127]
+
+$ esac
+esac: No such file or directory
+[exit status 127]
+
+$ done
+done: No such file or directory
+[exit status 127]
+
+$ echo "--- CrashReporter ---"
+echo: No such file or directory
+[exit status 127]
+
+$ /bin/ls -lt /var/mobile/Library/Logs/CrashReporter /Library/Logs/CrashReporter 2>/dev/null | /usr/bin/head -n 15 || true
+/bin/ls: No such file or directory
+[exit status 127]
+
+$ for f in /var/mobile/Library/Logs/CrashReporter/backboardd* /Library/Logs/CrashReporter/backboardd* /var/mobile/Library/Logs/CrashReporter/SpringBoard* /Library/Logs/CrashReporter/SpringBoard*; do
+for: No such file or directory
+[exit status 127]
+
+$ if [ -f "$f" ]; then
+if: No such file or directory
+[exit status 127]
+
+$ echo "--- CRASH: $f ---"
+echo: No such file or directory
+[exit status 127]
+
+$ /usr/bin/head -n 25 "$f" 2>/dev/null || true
+/usr/bin/head: No such file or directory
+[exit status 127]
+
+$ break
+break: No such file or directory
+[exit status 127]
+
+$ fi
+fi: No such file or directory
+[exit status 127]
+
+$ done
+done: No such file or directory
+[exit status 127]
+
+$ echo "================ END DIAG ================"
+echo: No such file or directory
+[exit status 127]
+
+$ /hakios/bin/net_test wifi &
+net_test: wifi: en0 is there after 0.0 s
+exec: wifid gets DYLD_INSERT_LIBRARIES=/hakios/lib/libhakios-wifid.dylib:/hakios/lib/libhakios-oslog.dylib
+mg_extra: island: cache inode 88720, 8710 bytes, changed 148 s ago, 48 keys in CacheExtra
+mg_extra: island: ArtworkDeviceSubType is already 2622, DeviceSupportsDynamicIsland already true
+net_test: namewatch: waiting for Settings' renames (com.hakios.name.request)
+HakiosHaptics: AHSFirmwareReadyNotifier registered OK
+haptic-pmih: HakiosHapticsReady() published for com.apple.audio.hapticd
+haptic-pmih: N104 tuning check: actuator_general=2 hapticengineconfig=2
+mpss: mwatch: +260 ms: the modem's state 0x6 READY HANDOVER
+mpss: smmu: after the IPA's firmware: +250 ms, 0 global faults so far
+2026-12-29 17:43:46.970 distnoted[48:308] # distnote server daemon  absolute time: 0.924017028   civil time: Tue Dec 29 17:43:46 2026   pid: 48 uid: 241  root: yes
+mg_extra: island-boot: MobileGestalt answers DeviceSupportsDynamicIsland TRUE, ArtworkDeviceSubType -1
+mg_extra: island-boot: MobileGestalt answers PearlIDCapability TRUE
+mg_extra: island-boot: MobileGestalt answers iphone-performance-gaming-tier TRUE, ProductType iPhone12,1
+net_test: name: the phone has a name (6 characters): left as it is
+faceunlockd: ready: 0 prints enrolled (revision 0), threshold 0.90
+installerd: ready (/var/run/com.ioshyper.installerd.sock)
+mpss: mwatch: the modem wrote a crash reason: crash reason (item 421): SFR Init: wdog or kernel error suspected.
+rear: waiting for /dev/hakios-rear (No such file or directory)
+mpss: smmu: after the IPA's firmware: +500 ms, 0 global faults so far
+wifid: Wallet's Wi-Fi passes answered as none, without passd (it never answers here: auto-join waited on it)
+hakios: -[CAWindowServer _detectDisplays]: found 0x18468f8d4, not 16.5's; the window server is left alone, and CoreAnimation may take the Metal road
+hakios: -[CAWindowServer _detectDisplays]: found 0x18468f8d4, not 16.5's; the window server is left alone, and CoreAnimation may take the Metal road
+hakios-brightness: backboardd: BrightnessSystemClient: setProperty:forKey: ours (B@:@@), copyPropertyForKey: ours (@@:@)
+hakios-brightness: backboardd: BrightnessSystemClient: setProperty:forKey: ours (B@:@@), copyPropertyForKey: ours (@@:@)
+hakios-brightness: backboardd: BrightnessSystem: setProperty:forKey: ours (B@:@@), copyPropertyForKey: ours (@@:@)
+hakios-brightness: backboardd: BrightnessSystem: setProperty:forKey: ours (B@:@@), copyPropertyForKey: ours (@@:@)
+hakios: display links: made ok, fps ok, range ok; UIViewInProcessAnimationManager's at the panel's rate (dl_max=1)
+bt-uart: PERI brhperifw20.tlv: 22796 bytes in 94 segments, taken
+bt-uart: PERI version after the patch: 25 bytes: 34 00 ff 15 f0 01 01 f0 ff 00 05 00 21 00 00 00 88 89 00 02 00 02 21 40 ff 
+bt-uart: PERI NVM tag 17: 15 fd 22 (in-band sleep off, 115200 baud)
+bt-uart: PERI NVM tag 27: 01 (deep sleep off)
+hakios: -[SiriPresentationViewController prewarmOrbViewShaders]: found 0x2297cea84, expected 0x1f0144c30; left alone
+hakios: Siri's orb: the prewarm is NOT watched (the address moved)
+hakios: SpringBoard: no GPU draws, vibrant views are plain (the lock screen's clock is white)
+hakios: -[SBAppSwitcherPageView _createOrDestroyWallpaperOverlayView]: found 0x22a3c49b4, expected 0x1c4af7860; left alone
+hakios: -[UIDevice batteryLevel]: found 0x1856273c8, expected 0x1855c6bec; left alone
+hakios: -[UIDevice batteryState]: found 0x184cb95c0, expected 0x184c6c448; left alone
+hakios: -[_UIBatteryView showsPercentage]: found 0x184e249e0, expected 0x184dd3838; left alone
+hakios: -[_UIBatteryView setShowsPercentage:]: found 0x1847e96d0, expected 0x1847a8908; left alone
+hakios: -[_UIBatteryView _shouldShowBolt]: found 0x184ddca80, expected 0x184d8deac; left alone
+hakios: -[_UIBatteryView chargePercent]: found 0x184add484, expected 0x184a90bbc; left alone
+hakios: -[_UIBatteryView setChargePercent:]: found 0x184ea8f58, expected 0x184e58184; left alone
+hakios: -[CSBatteryChargingRingView batteryChargingLevel]: found 0x229e5bc3c, expected 0x1c48c2cf4; left alone
+hakios: SpringBoard: activation answered here, setup assistant refused, application snapshots as JPEG, the side button's long press checked, battery level NOT replaced, battery state NOT replaced, poster switcher not offered
+hakios: battery UI: shows% NO, set-shows% NO, bolt NO, chargePercent NO, setChargePercent NO, lockscreen ring NO
+hakios: statusbar SpringBoard[32]: a Fallback layout is answered with Split828 (9 providers hooked)
+hakios: statusbar SpringBoard[32]: icon sizes on a 2x screen from the 3x table (4 methods hooked)
+flashlight: built in (libhakios-sb): Control Center's and the lock screen's flashlight through AVFlashlight
+statusbar: cellular: built in (libhakios-sb): signal, carrier and network type from the kernel's modem, every 5 s
+****** USERMANAGERD SESSION SETUP DONE  ****
+mpss: smmu: after the IPA's firmware: +750 ms, 0 global faults so far
+bt-uart: PERI brhperinv20.bin: 741 bytes in 4 segments, taken
+hakios-island: built in (libhakios-island): 13 of 13 hooks made
+bt-uart: PERI reset: 11 bytes: 34 00 ff 07 f0 01 01 f1 ff 00 03 
+hakios: +[MCMUserIdentityCache personasAreSupported]: found 0x20a35066c, not what was expected; left alone
+hakios: +[MCMUserIdentityCache personasAreSupported]: found 0x20a35066c, not what was expected; left alone
+hakios-cell: SpringBoard[32]: -[CCUICellularDataModuleViewController isSupported] hooked
+hakios-cell: SpringBoard[32]: -[CCUICellularDataModuleViewController updateStateAnimated:] hooked
+hakios-cell: SpringBoard[32]: -[CCUICellularDataModuleViewController _updateStateAnimated:] hooked
+hakios-cell: SpringBoard[32]: -[CCUICellularDataModuleViewController _isEnabled] hooked
+hakios-cell: SpringBoard[32]: -[CCUICellularDataModuleViewController _applyStateWithCapable:enabled:airplaneMode:animated:] hooked
+hakios-cell: SpringBoard[32]: -[CCUICellularDataModuleViewController _glyphImageForSignalStrength:] hooked
+hakios-cell: SpringBoard[32]: -[CCUICellularDataModuleViewController setButtonViewForCollapsedConnectivityModule:] hooked
+hakios-cell: SpringBoard[32]: -[CCUICellularDataModuleViewController setTemplateViewForExpandedConnectivityModule:] hooked
+hakios-cell: SpringBoard[32]: -[CCUICellularDataModuleViewController _isCellularDataRestricted] hooked
+hakios-cell: SpringBoard[32]: -[CCUICellularDataModuleViewController _toggleState] hooked
+hakios-cell: SpringBoard[32]: -[CCUICellularDataModuleViewController buttonTapped:forEvent:] hooked
+hakios-cell: SpringBoard[32]: -[CCUICellularDataModuleViewController performPrimaryActionForControlTemplateView:] is B24@0:8@16, not v24@0:8@16: left alone
+hakios-cell: SpringBoard[32]: -[CCUICellularDataModuleViewController performGlyphButtonActionForControlTemplateView:] is B24@0:8@16, not v24@0:8@16: left alone
+hakios-cell: SpringBoard[32]: -[CCUICellularDataModuleViewController _buttonViewForCollapsedConnectivityModuleTapped] hooked
+hakios-cell: SpringBoard[32]: -[RadiosPreferences setAirplaneMode:] hooked
+hakios-cell: SpringBoard[32]: -[RadiosPreferences setAirplaneModeWithoutMirroring:] hooked
+hakios-cell: SpringBoard[32]: -[SBAirplaneModeController airplaneModeChanged] hooked
+hakios-cell: SpringBoard[32]: built in (libhakios-cellular) in SpringBoard (Control Center's cellular button hooked)
+hakios-volume: built in (libhakios-volume): the volume slider on the right, 25 points down (layout hooked, SBElasticSliderView frame hooked, center hooked)
+hakios-passcode: SpringBoard[32]: ManagedConfiguration: 6 of 6 hooked
+hakios-passcode: SpringBoard[32]: SpringBoard's keybag: played here
+hakios-passcode: SpringBoard[32]: built in (libhakios-passcode 2): passcode not set
+hakios-faceid: SpringBoard: 3 of 3 hooked; asks /var/run/com.ioshyper.faceunlockd.sock when the screen comes on, locked, and while the PIN pad is up
+hakios-faceid: SpringBoard: built in (libhakios-faceid 1): passcode functions found
+hakios-followup: SpringBoard[32]: activateAlertItem: hooked (v24@0:8@16)
+hakios-followup: SpringBoard[32]: activateAlertItem:animated: hooked (v28@0:8@16B24)
+hakios-followup: SpringBoard[32]: -[FLFollowUpController postFollowUpItem:error:] hooked (B32@0:8@16^@24)
+hakios-followup: SpringBoard[32]: -[FLFollowUpController pendingFollowUpItems:] hooked (@24@0:8^@16)
+hakios-followup: SpringBoard[32]: -[FLFollowUpController pendingFollowUpItemsWithCompletion:] hooked (v24@0:8@?16)
+hakios: snapshot(SpringBoard): 2 of 3 PUIImageOnDiskFormat methods replaced (the others are not as expected)
+hakios: SpringBoard: idle timer +24h keep-awake active (Auto-Lock held off)
+hakios: SpringBoard: -[SBIdleTimerGlobalCoordinator resetIdleTimerIfCurrentIdealDurationAtLeast:forReason:] has other types (v@:q@): left alone
+hakios: SpringBoard: idle timer resets from the telephony manager's refresh are dropped while there is no call
+hakios: SpringBoard: display modes named by NSStringFromBLSBacklightDisplayMode: the panel follows them
+hakios: SpringBoard: display mode changes complete after their ramp (v@:qd@?)
+hakios-brightness: SpringBoard: BrightnessSystemClient: setProperty:forKey: ours (B@:@@), copyPropertyForKey: ours (@@:@)
+hakios-brightness: SpringBoard: BrightnessSystemClient: setProperty:forKey: ours (B@:@@), copyPropertyForKey: ours (@@:@)
+hakios-brightness: SpringBoard: BrightnessSystem: setProperty:forKey: ours (B@:@@), copyPropertyForKey: ours (@@:@)
+hakios-brightness: SpringBoard: BrightnessSystem: setProperty:forKey: ours (B@:@@), copyPropertyForKey: ours (@@:@)
+HakiosMetal[faceunlockd 92]: metal2vulkan: METAL2VULKAN_BLOCK_MB=16 (m2v_block)
+HakiosMetal[faceunlockd 92]: metal2vulkan: METAL2VULKAN_SPARE_COMMAND_POOLS=96 (m2v_pools)
+HakiosMetal[faceunlockd 92]: metal2vulkan: stderr into this log
+dgpu: slices: CX_MISC_SLICE_ENABLE_FINAL 0x7: 3 of 3 (chip id 0x44050a31, GMEM 18 MB)
+HakiosMetal[faceunlockd 92]: stderr: TU: info: gen8 fixes 0x3f (tu_gen8)
+gpu2-turnip[faceunlockd 92]: holds 1 buffers (0 MB: <=64K 1/0M, <=1M 0/0M, <=8M 0/0M, <=32M 0/0M, more 0/0M), 0 surface imports (0 MB), 0 host imports (0 MB)
+mpss: smmu: after the IPA's firmware: +1000 ms, 0 global faults so far
+remoted: open: No such file or directory
+bt-uart: PERI version after the reset: 25 bytes: 34 00 ff 15 f0 01 01 f0 ff 00 05 00 21 00 00 00 88 89 00 02 00 02 21 40 ff 
+bt-uart: PERI: PATCHED AND RUNNING (0 wake requests answered)
+bt-uart: UART 115200 8N1, CTS/RTS, sampling 16 divider 4, RX started
+bt-uart: QUP HW version 0x40030000
+bt-uart: after setup: M_IRQ 0 S_IRQ 0 TX FIFO 0 RX FIFO 0 status 0x41000; RCG cfg 0x102600 m 0x180 n 0xc476 d 0xc2f6; lines CTS 0 RFR 0 TX 1 RX 1
+bt-uart: sending HCI_Reset
+bt-uart: H4 event +0: 04 0e 04 01 03 0c 00 
+bt-uart: answered: M_IRQ 0x8000000 S_IRQ 0 TX FIFO 0 RX FIFO 0 status 0x41000; RCG cfg 0x102600 m 0x180 n 0xc476 d 0xc2f6; lines CTS 0 RFR 0 TX 1 RX 1
+bt-uart: sending Qualcomm EDL_PATCH_GETVER
+bt-uart: H4 event +0: 04 0e 12 01 00 fc 00 19 0c 21 00 00 00 58 6d 00 
+bt-uart: H4 event +16: 02 00 02 21 40 
+bt-uart: product id 0x21, patch version 0x6d58, ROM version 0x200, SoC id 0x40210200
+bt-uart: sending /fw/brhbtfw20.tlv: a TLV patch, 280900 bytes in 1156 segments (download mode 3, product 0x21, ROM build 0x200, patch 0x8988)
+thermal: the guard: 841 tenths C: step 1 of 9
+exec: containermanagerd_system gets DYLD_INSERT_LIBRARIES=/hakios/lib/libhakios.dylib
+hakios: +[MCMUserIdentityCache personasAreSupported]: found 0x20a35066c, not what was expected; left alone
+hakios: +[MCMUserIdentityCache personasAreSupported]: found 0x20a35066c, not what was expected; left alone
+hakios-name: lockdownd[44]: configd gives the name (6 characters)
+exec: audiomxd gets DYLD_INSERT_LIBRARIES=/hakios/lib/libhakios-bt.dylib
+mpss: smmu: after the IPA's firmware: +1250 ms, 0 global faults so far
+HakiosMetal[faceunlockd 92]: device: Adreno (TM) 840 (raytracing disabled) (metal2vulkan over Turnip, class NativeBridgeMetalDevice)
+HakiosMetal[faceunlockd 92]: drawables: writes watched (passes yes, blits yes/yes)
+HakiosMetal[faceunlockd 92]: drawables: Unknown store actions made stores (m2v_unknown_store=0: not); late setters NOT added
+HakiosMetal[faceunlockd 92]: drawables: counted (layouts of 24C69: not known; unstick off)
+MiniIOMobileFramebuffer: opened by backboardd[39], type 0
+MiniIOMobileFramebuffer: selector 88 not implemented (scalars 1 in [0x0 0x0 0x0], 0 out; structure 0 in, 0 out)
+MiniIOMobileFramebuffer: selector 57 not implemented (scalars 0 in [0x0 0x0 0x0], 1 out; structure 0 in, 0 out)
+MiniIOMobileFramebuffer: selector 18 not implemented (scalars 0 in [0x0 0x0 0x0], 1 out; structure 0 in, 0 out)
+MiniIOMobileFramebuffer: selector 15 not implemented (scalars 2 in [0x0 0x10 0x0], 1 out; structure 0 in, 0 out)
+MiniIOMobileFramebuffer: selector 22 not implemented (scalars 1 in [0x0 0x0 0x0], 0 out; structure 0 in, 0 out)
+MiniIOMobileFramebuffer: selector 29 not implemented (scalars 0 in [0x0 0x0 0x0], 0 out; structure 0 in, 8 out)
+MiniIOMobileFramebuffer: selector 33 not implemented (scalars 1 in [0x0 0x0 0x0], 0 out; structure 0 in, 0 out)
+MiniIOMobileFramebuffer: notification port for type 7
+MiniIOMobileFramebuffer: notification port for type 9

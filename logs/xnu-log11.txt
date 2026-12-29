@@ -1,0 +1,199 @@
++--------------------------------------------------+
+|  HakiOS                                          |
++--------------------------------------------------+
+  Open XNU boot environment  /  POCO X5 Pro
+
+XNULOADER v3  |  UEFI recovery
+CurrentEL=1 MIDR=512f0021 MMFR0=2100122100001024 CNTFRQ=19200000 image=e8000000
+display 1220 x 2656 at fc800000
+platform pudding
+ios-hyper: fastboot: the SDAM is channel 476, its owner 0
+ios-hyper: the restart reason cleared: yes
+ios-hyper: screen 1220 x 2656, 4880 bytes a row
+ios-hyper: the MDP 0x09801000 is not in the memory map: not read
+ios-hyper boot menu (boot_b): Volume Up pin read
+ios-hyper: start: bootargs: bootinfo.pureason=0x80001
+ios-hyper: start: bootargs: bootinfo.pdreason=0x2
+ios-hyper: start: bootargs: silent_boot.mode=nonsilent
+ios-hyper: start: bootargs: mtdoops.bootmode=normal
+ios-hyper: start: bootargs: bootmonitor.bootmode=normal
+ios-hyper: start: bootargs: mca_log.charge_boot_mode=0
+ios-hyper: start: not by the charger
+ios-hyper: start: the menu did not switch the phone off before
+
+
+        ios-hyper
+
+        Volume Up / Down : move   Power : confirm
+        (HyperOS, iOS, Restart, Shut Down)
+
+ios-hyper: key scan 1 char 0
+ios-hyper: key scan 2 char 0
+ios-hyper: key scan 1 char 0
+ios-hyper: key scan 2 char 0
+ios-hyper: key scan 0 char d
+ios-hyper: iOS chosen
+autoboot: boot_b: pudding-ios27 2026-12-29
+largest free block 8c0000000 size 240000000
+phys window 8c0000000 size 240000000, claim status 0
+low DMA memory b38d6000
+autoboot: boot_b: resident 4194304 + payload 46969224 bytes in 136 ms
+slot: primary GPT boot_b attributes 37000000000000 -> 77000000000000
+slot: backup GPT boot_b attributes 37000000000000 -> 77000000000000
+ios-hyper: iOS (Volume Up pin 0 lows of 0 reads)
+usb: started
+== XNULOADER run (autoboot) ==
+payload entry 'kernel' size 1353f18
+payload entry 'ramdisk' size 1977000
+payload entry 'cmdline' size 1f2
+kernel va fffffff007004000..fffffff008e07f18 entry fffffff00759b4a8
+kernel loaded at pa 8c3004000..8c4e08000
+pac: the kernel has no __DATA,__pac_keys section: no keys, nothing to sign
+ramdisk at pa 8c4e08000 size 1978000
+resident image at pa 8c8000000 size 400000: it is the root (md0), the payload ramdisk is md1
+ufs: firmware table 0: 5ad34ba-6f02-4214-952e-4da0398e2bb9 at c22e0bf0
+ufs: firmware table 1: 7739f24c-93d7-11d4-9a3a-090273fc14d at c20f1018
+ufs: firmware table 2: 4c19049f-4137-4dd3-9c10-8b97a83ffdfa at c22e0ac0
+ufs: firmware table 3: 49152e77-1ada-4764-b7a2-7afefed95e8b at c22e40d0
+ufs: firmware table 4: b898d8dc-80a-40f7-99e3-31627b806a5a at cb507ad290ac8195
+ufs: firmware table 5: ee4e5898-3914-4259-9d6e-dc7bd7943cf at bea73598
+ufs: firmware table 6: b1b621d5-f19c-41a5-83b-d9152c69aae0 at bdcd1018
+ufs: firmware table 7: dcfa911d-26eb-469f-a220-38b7dc461220 at bdcae018
+ufs: unit 0: path 1.4[c145088609be55438bc130d64ff8e63a]
+ufs: unit 1: path 1.4[77d4908da339384aab9e586ff69ed051]
+ufs: unit 2: path 1.4[6858f8edec87774f9cda5f10df2fe601]
+ufs: unit 3: path 1.4[2490e61aeb8af84dbc980032dbdf5024]
+ufs: unit 4: path 1.4[85193fd307f1854abe3868dc7ad32cea]
+ufs: unit 5: path 1.4[5fd0a14b8e083f48a97eb19b9ccf59b0]
+dsu: lp_metadata at 240f000 of metadata: system_gsi 128000000000 bytes in 6743 extents, the first at sector e49000
+ufs: dsu: the DSU image as partition 167, 31250000 blocks of 4096 in 6743 extents
+ufs: dsu: it is this phone's darwin: writable from block 2042368 (ufs_write=1: yes)
+ufs: block service: 162 partitions and 6 units, page e86ca000, buffer e80a8000 of 4096 KB
+watchdog: untethered -- fed by the kernel's heartbeat, not the host (the PC may be unplugged)
+return slot patched at 8c359c7f0, checkpoint 0
+identity: serial number 5CBG8Y9Y1Q, ECID 54acce46dac52
+cores for the kernel, in the order it takes them: 100 200 300 400 500 10000 10100
+device tree 8c8400000 len 3d9c, boot_args 8c8410000, top 8c8414000
+cmdline: debug=0x8 lowdma=0xb38d6000 lowdma_mb=128 rd=md0 ufs_shared_pa=0x00000000e86ca000 bootcpu=1 cpus=7 core0_doze=0 ufs=2 ufs_write=1 var_flash=ufs root_apfs=ufs_darwin untethered=1 gpu=1 gpu8_preempt=0 metal=1 metal_m2v=1 fb_double=1 backlight=2 backlight_dma=1 vbat=1 torch=3 park_small=0 m2v_block=16 m2v_pools=96 buttons=1 touchscreen=1 scmi_perf=2 island=2622 nw=1 nw_pk=1 nw_pk_cc=0 cell=1 mpss_xo=1 modem_ipa_routes=16 adsp=1 spk=1 adsp_llcc=1 adsp_lnoc=1 adsp_xo=1 bt=2 battmgr=0 haptic=5 identity=a2d48c3df2e40a7a launchd_unsecure_cache=1 thermal=2 tu_gen8=63 adsp_mic_ios=2
+the kernel will run on core 100 (this is core 0)
+jumping to 8c359b4a8
+core 0: dozing off (core0_doze=0): it spins while the kernel runs
+core 100: the firmware answers 0 to the request to start it
+
+== KERNEL LOG (the kernel is still running) ==
+hakios: psci_smp_init: secondary-entry not found, size 0, 0x0
+hakios: deep idle ON: CPU_SUSPEND features 3, power_state 0x4, from 2000 us idle
+hakios: psci CPU_ON cpu 1 (MPIDR 0x200) at 0x8c359b000, kernel entry 0x8c359b000
+hakios: psci CPU_ON cpu 2 (MPIDR 0x300) at 0x8c359b000, kernel entry 0x8c359b000
+hakios: psci CPU_ON cpu 3 (MPIDR 0x400) at 0x8c359b000, kernel entry 0x8c359b000
+hakios: psci CPU_ON cpu 4 (MPIDR 0x500) at 0x8c359b000, kernel entry 0x8c359b000
+hakios: psci CPU_ON cpu 5 (MPIDR 0x10000) at 0x8c359b000, kernel entry 0x8c359b000
+hakios: psci CPU_ON cpu 6 (MPIDR 0x10100) at 0x8c359b000, kernel entry 0x8c359b000
+hakios: psci_smp_init: secondary-entry not found, size 0, 0x0
+hakios: deep idle ON: CPU_SUSPEND features 3, power_state 0x4, from 2000 us idle
+AppleARMBacklight: published (CoreBrightness's slider -> the kernel's backlight)
+MiniIOMobileFramebuffer: backbuffer allocated (12657 KB) for double buffering
+IOAcceleratorES: metal=1: Metal's plug-in is HakiosMetal (HakiosMetalDevice); user space may remove or restore MetalPluginName and MetalPluginClassName
+kconfig: made of bringup.config, pudding.config, pudding_io.config, without QCOM_RTC QCOM_CPUFREQ QCOM_DDR_VOTE REAR_DISPLAY TOUCH_GOODIX TOUCH_FTS TOUCH_FT5X06 ADRENO_A6XX WIFI_WCN6750 AUDIO_DSP MODEM_SM7325 SPEAKER_AMPS HAPTIC IMU_LSM6DSO CAMERA_SM7325 CAMERA_SM8850 VIRTIO_INPUT VIRTIO_SOUND VIRTIO_BLK SPARSE_IMAGE APFS_CHECK
+board: pudding (Xiaomi 17 (25113PN0EC), sm8850): buttons-pmic torch-pm8350c cpufreq-scmi bluetooth-wcn-uart touch-s3910 gpu-gen8 modem-sm8850 haptic-cs40l26 wifi-peach
+scmi-perf: SCMI performance 4.0, 2 domains
+scmi-perf: domain 0 attributes 0xea000000: set limits 1, set level 1, fast channels 1, level indexing 1, sustained 3628800 kHz at level 27
+scmi-perf: domain 0 current level 11
+scmi-perf: domain 0 limits 0..27
+scmi-perf: domain 0 level 0: 384000 kHz, power 9754 (value 384000)
+scmi-perf: domain 0 level 1: 537600 kHz, power 13655 (value 537600)
+scmi-perf: domain 0 level 2: 691200 kHz, power 17557 (value 691200)
+scmi-perf: domain 0 level 3: 787200 kHz, power 20314 (value 787200)
+scmi-perf: domain 0 level 4: 883200 kHz, power 23515 (value 883200)
+scmi-perf: domain 0 level 5: 998400 kHz, power 27833 (value 998400)
+scmi-perf: domain 0 level 6: 1113600 kHz, power 32955 (value 1113600)
+scmi-perf: domain 0 level 7: 1228800 kHz, power 37986 (value 1228800)
+scmi-perf: domain 0 level 8: 1324800 kHz, power 42741 (value 1324800)
+scmi-perf: domain 0 level 9: 1440000 kHz, power 48441 (value 1440000)
+scmi-perf: domain 0 level 10: 1555200 kHz, power 55243 (value 1555200)
+scmi-perf: domain 0 level 11: 1670400 kHz, power 60938 (value 1670400)
+scmi-perf: domain 0 level 12: 1785600 kHz, power 68638 (value 1785600)
+scmi-perf: domain 0 level 13: 1900800 kHz, power 76886 (value 1900800)
+scmi-perf: domain 0 level 14: 1996800 kHz, power 82814 (value 1996800)
+scmi-perf: domain 0 level 15: 2112000 kHz, power 90886 (value 2112000)
+scmi-perf: domain 0 level 16: 2227200 kHz, power 100576 (value 2227200)
+scmi-perf: domain 0 level 17: 2361600 kHz, power 113088 (value 2361600)
+scmi-perf: domain 0 level 18: 2496000 kHz, power 123705 (value 2496000)
+scmi-perf: domain 0 level 19: 2611200 kHz, power 133864 (value 2611200)
+scmi-perf: domain 0 level 20: 2745600 kHz, power 148728 (value 2745600)
+scmi-perf: domain 0 level 21: 2899200 kHz, power 165699 (value 2899200)
+scmi-perf: domain 0 level 22: 3033600 kHz, power 192213 (value 3033600)
+scmi-perf: domain 0 level 23: 3187200 kHz, power 212221 (value 3187200)
+scmi-perf: domain 0 level 24: 3302400 kHz, power 235241 (value 3302400)
+scmi-perf: domain 0 level 25: 3398400 kHz, power 256043 (value 3398400)
+scmi-perf: domain 0 level 26: 3513600 kHz, power 282077 (value 3513600)
+scmi-perf: domain 0 level 27: 3628800 kHz, power 312506 (value 3628800)
+scmi-perf: domain 0: LEVEL_SET fast channel: status 0, 11 words: attributes 0x5, rate limit 0 us, at 0x19980118, 4 bytes, doorbell 0x1998011c set 0xf keep 0
+scmi-perf: domain 0: its fast channel mapped (reads 0 now), with a doorbell
+scmi-perf: domain 1 attributes 0xea000000: set limits 1, set level 1, fast channels 1, level indexing 1, sustained 4396800 kHz at level 26
+scmi-perf: domain 1 current level 28
+scmi-perf: domain 1 limits 0..28
+scmi-perf: domain 1 level 0: 768000 kHz, power 31631 (value 768000)
+scmi-perf: domain 1 level 1: 883200 kHz, power 38060 (value 883200)
+scmi-perf: domain 1 level 2: 1017600 kHz, power 45171 (value 1017600)
+scmi-perf: domain 1 level 3: 1132800 kHz, power 52528 (value 1132800)
+scmi-perf: domain 1 level 4: 1267200 kHz, power 60463 (value 1267200)
+scmi-perf: domain 1 level 5: 1382400 kHz, power 68797 (value 1382400)
+scmi-perf: domain 1 level 6: 1497600 kHz, power 77667 (value 1497600)
+scmi-perf: domain 1 level 7: 1632000 kHz, power 89306 (value 1632000)
+scmi-perf: domain 1 level 8: 1747200 kHz, power 98160 (value 1747200)
+scmi-perf: domain 1 level 9: 1862400 kHz, power 107385 (value 1862400)
+scmi-perf: domain 1 level 10: 1977600 kHz, power 119989 (value 1977600)
+scmi-perf: domain 1 level 11: 2112000 kHz, power 133025 (value 2112000)
+scmi-perf: domain 1 level 12: 2227200 kHz, power 147294 (value 2227200)
+scmi-perf: domain 1 level 13: 2438400 kHz, power 171123 (value 2438400)
+scmi-perf: domain 1 level 14: 2668800 kHz, power 198404 (value 2668800)
+scmi-perf: domain 1 level 15: 2880000 kHz, power 228953 (value 2880000)
+scmi-perf: domain 1 level 16: 3129600 kHz, power 271148 (value 3129600)
+scmi-perf: domain 1 level 17: 3398400 kHz, power 322992 (value 3398400)
+scmi-perf: domain 1 level 18: 3648000 kHz, power 378784 (value 3648000)
+scmi-perf: domain 1 level 19: 3763200 kHz, power 405919 (value 3763200)
+scmi-perf: domain 1 level 20: 3859200 kHz, power 432131 (value 3859200)
+scmi-perf: domain 1 level 21: 3974400 kHz, power 461666 (value 3974400)
+scmi-perf: domain 1 level 22: 4070400 kHz, power 485800 (value 4070400)
+scmi-perf: domain 1 level 23: 4185600 kHz, power 522202 (value 4185600)
+scmi-perf: domain 1 level 24: 4262400 kHz, power 564938 (value 4262400)
+scmi-perf: domain 1 level 25: 4339200 kHz, power 609890 (value 4339200)
+scmi-perf: domain 1 level 26: 4396800 kHz, power 649009 (value 4396800)
+scmi-perf: domain 1 level 27: 4512000 kHz, power 715231 (value 4512000)
+scmi-perf: domain 1 level 28: 4608000 kHz, power 776632 (value 4608000)
+scmi-perf: domain 1: LEVEL_SET fast channel: status 0, 11 words: attributes 0x5, rate limit 0 us, at 0x1a980118, 4 bytes, doorbell 0x1a98011c set 0xf keep 0
+scmi-perf: domain 1: its fast channel mapped (reads 0 now), with a doorbell
+scmi-perf: scheduler: fast cores 0x60 for threads at priority 37 and over (fast_pri; 0 = off)
+scmi-perf: domain 0 by its cores' load (scmi_perf=2): found at level 11 (1670400 kHz), now 1113600 kHz..level 22
+scmi-perf: domain 1 by its cores' load (scmi_perf=2): found at level 28 (4608000 kHz), now 1000000 kHz..level 15
+syna: level 3
+syna: RPMh: RSC version word 0x40300 (layout 3), slot set 0 status 0x1, control 0x1010000
+syna: I/O supply L4I_E0 on (1.8 V)
+syna: SMMU: next: stream 0x536 given a bank
+syna: SMMU: groups 115 114, bank 80: CBAR 0, CBA2R 0 before
+syna: SMMU: bank 80: CBAR 0x1f351, CBA2R 0x1, TTBR0 0x8ccfe0000, TCR 0x800020, tables at pa 0x8ccfe0000
+syna: SMMU: stream 0x536 in group 115: SMR 0x80000536, S2CR 0x50
+syna: SMMU: stream 0x523 in group 114: SMR 0x80000523, S2CR 0x50
+syna: SMMU: bank, set up: SCTLR 0x67, FSR 0x400, FAR 0x1ecfff7f6ebf7, FSYNR0 0x7f0d67
+syna: GPI: stage 1: the ring page at pa 0x8ccfe4000
+syna: GPI: next: the first GSI register (0x1a11000)
+syna: GPI: stage 2: event ring context word 0: 0
+syna: GPI: stage 3, as found: gpii 0, event ring state 0, channels 0 0, error log 0x73f57231, irq 0 0
+syna: GPI: stage 4, the engine in GPI mode: gpii 0, event ring state 0, channels 0 0, error log 0, irq 0 0
+syna: GPI: stage 5, the event ring allocated: gpii 0, event ring state 1, channels 0 0, error log 0, irq 0 0
+syna: GPI: stage 6, the channels allocated: gpii 0, event ring state 1, channels 1 1, error log 0, irq 0 0
+syna: GPI: stage 7, the channels started: gpii 0, event ring state 1, channels 2 2, error log 0, irq 0 0
+syna: after clocks on: votes 0x7c00000, clocks m_ahb 0x8000000 s_ahb 0x8000000 core 0x8004000 core_2x 0x8004000 se0 0x8004000, rate cmd 0 cfg 0x100000 dfs 0x21
+syna:   preset 0: 19200000 Hz
+syna:   preset 1: 32000000 Hz
+syna:   preset 2: 48000000 Hz
+syna:   preset 3: 64000000 Hz
+syna:   preset 4: 96000000 Hz
+syna:   preset 5: 100000000 Hz
+syna:   preset 6: 120000000 Hz
+syna:   preset 7: 19200000 Hz
+syna: after clocks on: serial engine firmware 0x102 (protocol 1), interface 0x1, parameters 0x202029e4, status 0
+syna: the bus at 960000 Hz (asked 1000000) from a 19200000 Hz source (select 0), FIFO 32 words
+syna: reset released: reading miso/gpio48 ...
+scmi-perf: domain 1: level 10 written into its fast channel (it reads 10)
