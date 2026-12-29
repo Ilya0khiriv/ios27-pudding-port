@@ -210,3 +210,27 @@ and from our own experiments on the phone. Links to the sources are in `PORTING-
   enqueue slot is `(fSwapTail + fSwapsWaiting) % SWAP_QUEUE`; the lost-frame path calls swapGiveBack() too.
 - Compiles (kernel mach.ufs-root-14116f7dc742). NOT in the pushed boot_b d4f8a420 (which is kernel 734f79fe with
   fb_late absent) — flip it on only after the d4f8a420 diagnostics show the commit tail is the binding constraint.
+
+## Settings icons and Collections gallery previews (arena.ai Agent mode, 2026-12-30 04:21)
+
+- Settings row icons come from iconservicesagent on demand as "graphic icons" (SF Symbol on a coloured tile) at
+  28x28@2 (components/settings/iconagent.m header): CoreUI answers nil for some symbols at that size (Wi-Fi, Camera,
+  Sounds, Privacy, Focus: ~10 ms fully transparent), and iOS shows transparent placeholders; `draw_tile()` redraws
+  the tile by hand when ISGraphicSymbolResource answers nil — active in our build ("empty graphic symbols drawn
+  again: yes"). Document icons (`ISTypeIcon ... public.data ... 153x153 0%`) are the missing "paper": iOS 27 keeps
+  `document/solarium_ios/page` for wide-colour displays only, and asks with the device's sRGB range -> "Failed to
+  find a icon resources with named: document/solarium_ios/page". ios-hyper's newer iconagent.m (ICON_FIX 5) adds a
+  wide-colour retry on -[ISAssetCatalogResource imageWithName:scale:] and empties the icon store once more; our tree
+  is at ICON_FIX 4 (Music's 27.2 icon). `metal_procs=iconservicesagent` would likely work now (hm_linked_of links
+  custom_fn/custom_blend; ~20 s of compiles on first look) but needs 27 cmdline chars and is redundant with the
+  CPU-path fix.
+- Collections gallery tiles are snapshot bundles cached per poster in
+  PRBPosterExtensionDataStore/<v>/Extensions/<ext>/descriptors|staticdescriptors/<id>/versions/<n>/scratch/SnapshotCache.cachedb
+  (persist with var_flash=ufs). Empty tiles captured while the extensions had no Metal device stay "valid" forever
+  (PosterBoard never asks again: kick > recv, enq 0). gallery-tiles-reset.sh moves every such cache aside once per
+  VERSION and stops PosterBoard; VERSION bumped 1128c -> 1230a in this build (rootfs rebuilt). The boot snapshot
+  itself is healthy (capture finished 46 ms, opaque 3480, empty 0, mean light 173) and wallpaper_raster=0 does not
+  break the snapshot path; the PNG substitution is consistent across writer/reader processes.
+- MercuryPosterExtension, AvatarPosterExtension, InfographPoster, AmbientPhotoFramePosterProvider are NOT in
+  HM_POSTERS (they would get no Metal device if the gallery instantiates them for a preview); Mercury was kept out
+  deliberately (3 s metal2vulkan GPU waits, heavy CPU) — check the Collections section before adding it.
