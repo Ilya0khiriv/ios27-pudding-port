@@ -22,3 +22,4 @@ Xiaomi 17 (pudding, SM8850) iOS 27.3 port, 2026-12-29. Each file is the composed
 Useful greps: `MobileGestalt's cache`, `SIGTERM to SpringBoard`, `mg_extra`, `thermal: the guard`, `dgpu:`, `HakiosMetal`, `hakios: audio: io:`, `MiniIOMobileFramebuffer: from one frame`.
 
 - `xnu-log21.txt` — boot with `mg_keep=1` (cmdline changed): no 'MobileGestalt's cache' line at all (mg_cache_fresh returns early), no SIGTERM to SpringBoard.
+- `xnu-log22.txt`, `xnu-log23.txt` — boot with `tu_gen8=127` (bit 64 COMPOSITOR_PASSES) + `gpu8_cg=1` (clock gating on): `gen8 fixes 0x7f`, `dgpu: clock gating (gpu8_cg=1): on, as a8xx_set_hwcg`; in log22 the guard makes one jump `1004 tenths C: step 9 of 9` (line 8850) then 698→8, 667→7, 663→6; in log23 the guard is 0 again (hottest 55.8 C), gov `guard 0; MHz:ms 422:1843 500:1680 578:491 646:1381 726:23896`.
