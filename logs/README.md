@@ -20,3 +20,5 @@ Xiaomi 17 (pudding, SM8850) iOS 27.3 port, 2026-12-29. Each file is the composed
 - `xnu-log19.txt`, `xnu-log20.txt` — reboot with the same cmdline: `MobileGestalt's cache: kept`, no SIGTERM.
 
 Useful greps: `MobileGestalt's cache`, `SIGTERM to SpringBoard`, `mg_extra`, `thermal: the guard`, `dgpu:`, `HakiosMetal`, `hakios: audio: io:`, `MiniIOMobileFramebuffer: from one frame`.
+
+- `xnu-log21.txt` — boot with `mg_keep=1` (cmdline changed): no 'MobileGestalt's cache' line at all (mg_cache_fresh returns early), no SIGTERM to SpringBoard.

@@ -119,3 +119,9 @@ and from our own experiments on the phone. Links to the sources are in `PORTING-
   VPU decoder in this tree; components/video/src/videodec.c) + metal2vulkan YUV translation. Bare-metal Metal:
   TurnipMetal / AetherMetal (SM8850, iOS 27) — kernel needs user-client 0x4133 / HakiosGPU rings, chip ID
   0x44050a31 vs 0x44050a01.
+- Respring on cmdline change: init's mg_cache_fresh() compares the whole boot line (minus epoch=, lowdma=,
+  ufs_shared_pa=), so ANY boot-arg change removes the MobileGestalt cache and mg_extra SIGTERMs SpringBoard once.
+  Fix: `mg_keep=1` in the cmdline (mg_cache_fresh returns at once, cache kept, no respring); trade-off: boot-arg
+  values that inject into the device tree (torch=, island, cellular, faceid) stay stale until one boot without
+  mg_keep=1. `adsp_llcc=1 adsp_lnoc=1 adsp_xo=1` were no-op args in our tree (not read anywhere) and were dropped
+  to make room (cmdline now 475 chars).
