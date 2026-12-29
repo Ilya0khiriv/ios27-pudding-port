@@ -1,6 +1,6 @@
-# Compiled boot files (latest build, 2026-12-29, cmdline 499 chars: tu_gen8=63 adsp_mic_ios=2 gpu8_speed=12 gpu_fair_ms=16, gpu8_preempt default 1 (on), fb_double default 0 (fb_direct scanout); GPU stack = pandora-ios Turnip + metal2vulkan 2d78 + AdrenoMetal bfb49d4)
+# Compiled boot files (latest build, 2026-12-29, cmdline 485 chars: tu_gen8=63 adsp_mic_ios=2 gpu_fair_ms=16, gpu8_preempt default 1, fb_double default 0, gpu8_speed default 10; init: MobileGestalt cache kept across boots; GPU stack = pandora-ios Turnip + metal2vulkan 2d78 + AdrenoMetal bfb49d4)
 
-- `boot_b-avb.img` (100663296 B, sha256 955fc5a3ab5e038b434b8e2b2bced1945d683875ca5d6fb210777a5f4f6337ed) — slot_b boot image
+- `boot_b-avb.img` (100663296 B, sha256 da51b50cc05d43767c8c220164e5961af5135487d15fa0358df9f8e2b1e3dafe) — slot_b boot image
   (UEFI FD 1220x2656 + ios-hyper loader payload: iOS autoboot 5 s, `oem fastboot`, thermal=2, tu_gen8=63, adsp_mic_ios=2; new GPU stack in md1).
   Flash: `fastboot flash boot_b boot_b-avb.img`.
 - `test-boot.img` (2682880 B, sha256 0aa46ad9e13e9b863abc647617cdb6bedc3b838504790fd321dd5334859317a1) — RAM-boot test image.
