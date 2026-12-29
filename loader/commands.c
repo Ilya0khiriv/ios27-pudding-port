@@ -379,12 +379,8 @@ usb_poll_command(void)
 	if (USB == NULL) {
 		return;         /* this run was not started over USB */
 	}
-	/* (12-30) the receive is posted even when usb_connected says no: after a reset the Connected event can be
-	 * lost before this loop starts, and the channel then stayed deaf for the whole run. A send that fails
-	 * (no host, not configured) just leaves usb_rx_queued 0 to try again; nothing is queued twice. */
-	if (!usb_rx_queued && !EFI_ERROR(USB->send(USB_EP_OUT, 511, usb_rx_buf))) {
+	if (!usb_rx_queued && usb_connected && !EFI_ERROR(USB->send(USB_EP_OUT, 511, usb_rx_buf))) {
 		usb_rx_queued = 1;
-		usb_connected = 1;
 	}
 	USB->handle_event(&msg, &size, &data);
 	if (msg == UsbDeviceEventDeviceStateChange) {
