@@ -63,7 +63,7 @@ python3 "$REF/tools/ios-hyper/mkbase.py" --mu "$MU" --fd "$FD" --dtb "$DTB" \
   --payload "$WORK/payload-menu.bin" -o "$WORK/base-menu.img"
 
 # Daily-driver boot_b cmdline (498 chars <= 500): v48 kernel (5GHz Wi-Fi) + 5G cellular + ADSP dual speakers + Brahma BT + AID8023 haptics + var_flash=ufs (loader_return_after defaults to 0)
-CMDLINE="bootcpu=1 cpus=7 core0_doze=0 ufs=2 ufs_write=1 var_flash=ufs root_apfs=ufs_darwin untethered=1 gpu=1 metal=1 metal_m2v=1 backlight=2 backlight_dma=1 vbat=1 torch=3 park_small=0 m2v_block=16 m2v_pools=96 buttons=1 touchscreen=1 scmi_perf=2 island=2622 nw=1 nw_pk=1 nw_pk_cc=0 cell=1 mpss_xo=1 modem_ipa_routes=16 adsp=1 spk=1 adsp_llcc=1 adsp_lnoc=1 adsp_xo=1 bt=2 battmgr=0 haptic=5 identity=$SEED launchd_unsecure_cache=1 thermal=2 tu_gen8=63 adsp_mic_ios=2 gpu_fair_ms=16"
+CMDLINE="bootcpu=1 cpus=7 core0_doze=0 ufs=2 ufs_write=1 var_flash=ufs root_apfs=ufs_darwin untethered=1 gpu=1 metal=1 metal_m2v=1 backlight=2 backlight_dma=1 vbat=1 torch=3 park_small=0 m2v_block=16 m2v_pools=96 buttons=1 touchscreen=1 scmi_perf=2 island=2622 nw=1 nw_pk=1 nw_pk_cc=0 cell=1 mpss_xo=1 modem_ipa_routes=16 adsp=1 spk=1 bt=2 battmgr=0 haptic=5 identity=$SEED launchd_unsecure_cache=1 thermal=2 tu_gen8=127 adsp_mic_ios=2 mg_keep=1 m2v_memoryless=1"
 echo "      cmdline length = ${#CMDLINE} chars"
 [ "${#CMDLINE}" -le 500 ] || { echo "[ERROR] cmdline too long (${#CMDLINE} > 500)"; exit 1; }
 
