@@ -17,5 +17,10 @@
 
 - Physical SIM works in iOS: slot 1 (UIM) — ICCID read, MegaFon LTE registered (`mpss: uim: the SIM's ICCID is
   known (physical slot 1)`, `cell: NAS registered, LTE`).
-- eSIM: **not possible on this unit** — the CN model 25113PN0EG has no eUICC/eSIM hardware: the phone's own DTB
-  (`/tmp/pdt.dts`) has no `euicc` / `esim` node, only the physical UIM; so there is nothing for an eSIM fix to bind to.
+- This is a **global unit with eSIM** (an eSIM profile is enrolled in HyperOS). The modem sees it: the kernel's UIM
+  card-status log shows `SLOT 2: THE CARD IS PRESENT (1), 3 applications` with a READY USIM app
+  (`mpss: uim: SLOT 2: ... application 0: type 2, state 7 (READY)`).
+- Not yet exposed to iOS: the kernel's Get Slot Status parse logs `slot status answered: no readable EID` (the EID
+  TLV 0x12 is not decoded), and the iOS cell shim (`hyper components/cellular/cellular.m`) builds only one
+  subscription (`hakios-sim-1`, `slotID=CTSubscriptionSlotOne`). An eSIM fix needs: decode the EID from the UIM
+  slot status answer, and add a second (digital SIM) subscription in the shim.
