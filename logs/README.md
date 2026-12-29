@@ -25,3 +25,4 @@ Useful greps: `MobileGestalt's cache`, `SIGTERM to SpringBoard`, `mg_extra`, `th
 - `xnu-log22.txt`, `xnu-log23.txt` — boot with `tu_gen8=127` (bit 64 COMPOSITOR_PASSES) + `gpu8_cg=1` (clock gating on): `gen8 fixes 0x7f`, `dgpu: clock gating (gpu8_cg=1): on, as a8xx_set_hwcg`; in log22 the guard makes one jump `1004 tenths C: step 9 of 9` (line 8850) then 698→8, 667→7, 663→6; in log23 the guard is 0 again (hottest 55.8 C), gov `guard 0; MHz:ms 422:1843 500:1680 578:491 646:1381 726:23896`.
 - `xnu-log24.txt` — boot with `tu_gen8=127`, `gpu8_cg` dropped: `gen8 fixes 0x7f`, Metal device up, no GPU errors (no ERROR_INVALID_EXTERNAL_HANDLE / no-copy refusals).
 - `xnu-log25.txt` — boot with `m2v_memoryless=1` (cmdline 493 chars): `gen8 fixes 0x7f`, Metal device up.
+- `xnu-log26.txt` — boot with metal2vulkan PR #5787 fix (transient_reads in texture.rs) + m2v_memoryless=1 + tu_gen8=127: `gen8 fixes 0x7f`, Metal device up.
