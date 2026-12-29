@@ -30,3 +30,5 @@ Useful greps: `MobileGestalt's cache`, `SIGTERM to SpringBoard`, `mg_extra`, `th
 - `xnu-log29.txt` — tu_gen8=255 retry (boot_b adc385e4): boots this time, gen8 fixes 0xff (first flash of tu_gen8=255 did not reach iOS).
 - `xnu-log31.txt` — diagnostic boot `tu_debug=sysmem` (Turnip forces all allocations to sysmem; no GMEM): `metal2vulkan: TU_DEBUG=sysmem`, `gen8 fixes 0x7f`, Metal device up.
 - `xnu-log32.txt` — FPS build `gpu8_speed=11` (826 MHz) + `gpu8_frame_us=8333`: `dgpu: 4: the 3D core at 826 MHz (speed 11)`, `phase 4 (3D core power) done`, `gov: ... to 826`; `gen8 fixes 0x7f`, Metal device up.
+- `xnu-log32.txt` — `gpu8_speed=11` (826 MHz) + `gpu8_frame_us=8333`: 3D core at 826 MHz; PosterBoard `snapshot … FBSceneErrorDomain Code=1 "Scene activation failed"` loop (22x) and `HakiosMetal[WeatherFace N]: WeatherFace is not shown the device …` (the weather wallpaper extension had no Metal device — not in HM_SHOWN).
+- `xnu-log33.txt` — `metal_procs=WeatherFace` (cmdline 488): no "WeatherFace is not shown" and no "Scene activation failed" lines.

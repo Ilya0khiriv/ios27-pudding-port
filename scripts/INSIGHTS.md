@@ -142,3 +142,17 @@ and from our own experiments on the phone. Links to the sources are in `PORTING-
 - Next candidates: iDroid #3868 (render-area narrowing -> black frames at UI bounds; re-export needed), #5478/#5504
   (memoryless clears), tu_gen8=255 (bit 128 skip tiles), tu_gen8=383 + gpu8_ifpc=1 (pvtmem 32 waves), m2v_ordered=1
   last (Home Screen icons regression).
+
+## Dynamic wallpapers not animating (2026-12-29)
+
+- The weather wallpaper extension `WeatherFace` (com.apple.weather.face) is NOT in the metal plug-in's HM_SHOWN list
+  (HakiosMetalCA.m: `HM_SHOWN = "cameracaptured,PosterBoard,faceunlockd,Preferences,AppStore,Maps,com.apple.WebKit.GPU,MediaRemoteUI,Weather," HM_POSTERS` — `Weather` is there, `WeatherFace` is not), so it logs
+  `HakiosMetal[WeatherFace N]: WeatherFace is not shown the device …` and PosterBoard loops
+  `hakios: snapshot(PosterBoard): snapshot of an extension finished: result none, Error Domain=FBSceneErrorDomain
+  Code=1 "Scene activation failed."` → the dynamic wallpaper never renders/animates.
+- Fix: boot arg `metal_procs=WeatherFace` (the plug-in's boot-arg list of extra processes shown the device;
+  `metal_all=1` would give it to every process). After adding it the log has no "WeatherFace is not shown" and no
+  "Scene activation failed" lines.
+- FPS tweaks that made no difference: gpu8_speed=11 (826 MHz — boots fine, 902 MHz gpu8_speed=12 fails GPU start),
+  gpu8_frame_us=8333. fb_hz default in our tree is 120 (MiniIOMobileFramebuffer.cpp: `TUNABLE(..., "fb_hz", 120)`).
+  `promotion=1` does not exist as a boot arg in pandora's tree (IsPromoted is hard-coded false in publishModes()).
