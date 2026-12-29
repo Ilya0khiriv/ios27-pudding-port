@@ -234,3 +234,21 @@ and from our own experiments on the phone. Links to the sources are in `PORTING-
 - MercuryPosterExtension, AvatarPosterExtension, InfographPoster, AmbientPhotoFramePosterProvider are NOT in
   HM_POSTERS (they would get no Metal device if the gallery instantiates them for a preview); Mercury was kept out
   deliberately (3 s metal2vulkan GPU waits, heavy CPU) — check the Collections section before adding it.
+
+## ICON_FIX 5 (ios-hyper 1369a6e) applied to iconagent.m (2026-12-30 04:29)
+
+- ios-hyper 1369a6e6b0f99d5985d633717d8581ca12b5fd85 ("Files: Recently Deleted without the flash, document icons whole",
+  Dec 27 2026) is the only change to components/settings/iconagent.m after the import (pandora-ios never got it). It
+  bumps ICON_FIX 4 -> 5 and adds `my_res_image`, a hook on `-[ISAssetCatalogResource imageWithName:scale:]`: when the
+  sRGB-device-range lookup returns nil it re-asks the catalog with
+  `imageWithName:scaleFactor:displayGamut:layoutDirection:` (displayGamut 1 = wide colour) and wraps the CGImage in
+  IFImage. Log lines: "wide-colour pictures where there is no other: yes" at start, up to 8x "<name>: not there for
+  this display; the wide-colour one taken|is not there either". ICON_FIX 5 makes empty_icon_store_once() wipe the
+  icons cache once more ("icon store emptied for fix 5: N items removed"), so cached empty document icons redraw.
+- Applied verbatim to hyper-90a5447/components/settings/iconagent.m; libhakios-iconagent.dylib rebuilt (inj26.sh,
+  which stops later at audiotune mktune.py's missing VAD dir — pre-existing, the dylib is built before that);
+  rootfs rebuilt (root26-darwin-dsu.apfs) and boot_b a8ba636c built.
+- MercuryPosterExtension is NOT needed for the Collections section previews (CollectionsPoster's own snapshot
+  captures; CollectionsPoster + the four VFX extensions are in HM_POSTERS). Keep Mercury out (upstream note: 3 s
+  metal2vulkan GPU waits, backboardd 14-20 s CPU/30 s, 73-76 C, boot-r9-wp27-h.log). Check with
+  `HakiosMetal[MercuryPosterExtension` / `snapshot(MercuryPosterExtension)` in a gallery-session log.
