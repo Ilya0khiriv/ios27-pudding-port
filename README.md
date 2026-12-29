@@ -23,6 +23,10 @@ Our changes on top of the upstream port https://github.com/yechenan/ios27-xiaomi
   release/depth patches) and AdrenoMetal (bfb49d4 + tile-hints/nanouniverse/surface-target/memoryless patches),
   with the host-surface naming (tellHostSurface → tu_darwin_note_surface), memoryless fallback, DontCare clear etc.
   These patches are third-party (GPL-2.0-or-later / LGPL-3.0-or-later / MIT), by their authors.
+- `kernel/` — kernel-side patches (hyper-90a5447 drivers): `dd-map-cache.patch` — the display driver's `dd_map()`
+  skips its per-frame ~3080-page `kvtophys` walk when the same IOSurface comes back (new per-surface `generation`
+  counter in MiniIOSurface), the every-2000th-swap debug page walk is gated behind `fb_direct_log=1`, and the 5 s
+  stats print per-frame dd timers (map / registers / latch wait) plus the presenter's wait for a swap.
 - `DEVICE.md` — the phone and stock firmware it runs on (HyperOS 3.0.319.0.WPCCNXM, Android 16, SM8850, panel).
 - `scripts/` — build and helper scripts: `pudding_ufs_root.py`, `build_probe_vm.py`,
   `dualboot_step4b_build_boot_b.sh`, `dualboot_step3_install_dsu_128gb.sh`, plus `INSIGHTS.md` and

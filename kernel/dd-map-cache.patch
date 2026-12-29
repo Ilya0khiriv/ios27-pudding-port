@@ -1,0 +1,219 @@
+diff --git a/drivers/board/backlight.c b/drivers/board/backlight.c
+index 40703c6..f395045 100644
+--- a/drivers/board/backlight.c
++++ b/drivers/board/backlight.c
+@@ -713,11 +713,15 @@ static struct {
+ 	struct {
+ 		const void *key;                /* the frame's first byte in the kernel */
+ 		uint32_t bytes;
++		uint32_t generation;            /* (12-30) the surface's number: the same one means the same pages */
+ 		uint64_t used;                  /* when last shown (for taking the oldest) */
+ 	} slot[DD_SLOTS];
+ 	uint32_t saved[2][12];                  /* UEFI's VIG0/VIG1: src size, src xy, src0, ystride, scaler op, steps h, v, img size;
+ 	                                         * (12-10) pixel ext LR, preload, scaler input size Y, UV */
+ 	uint32_t shown, latched, kicked, remaps, unlatched;
++	/* (12-30) where a frame's time goes: the pages into a slot, the registers, the wait for the latch */
++	uint64_t t_map, t_regs, t_flush;
++	uint32_t timed;
+ } dd;
+ 
+ static volatile uint64_t *
+@@ -849,7 +853,7 @@ dd_setup(void)
+ 
+ /* the frame's pages into a slot (the one it had, or the oldest); its IOVA, 0 if it cannot be */
+ static uint64_t
+-dd_map(const void *pixels, uint32_t bytes)
++dd_map(const void *pixels, uint32_t bytes, uint32_t generation)
+ {
+ 	uint64_t now = mach_absolute_time(), iova;
+ 	unsigned s = DD_SLOTS, oldest = 0;
+@@ -872,9 +876,14 @@ dd_map(const void *pixels, uint32_t bytes)
+ 		s = oldest;
+ 		dd.slot[s].key = pixels;
+ 		dd.slot[s].bytes = bytes;
++		dd.slot[s].generation = 0;
+ 		dd.remaps++;
+ 	}
+ 	dd.slot[s].used = now;
++	if (generation != 0 && dd.slot[s].generation == generation) {
++		/* (12-30) the same surface as last time: its pages cannot change while it is alive */
++		return DD_IOVA_BASE + (uint64_t)s * DD_SLOT_BYTES + ((uintptr_t)pixels & 0xfff);
++	}
+ 	/* every page looked up again each time: memory freed and given to a new frame at the same address has other pages */
+ 	for (uint32_t p = 0; p < pages; p++) {
+ 		uint64_t pa = kvtophys((vm_offset_t)(first + ((uintptr_t)p << 12)));
+@@ -893,6 +902,7 @@ dd_map(const void *pixels, uint32_t bytes)
+ 		dd_clean((const void *)dd_table(2 + s * DD_SLOT_TABLES), DD_SLOT_TABLES * 0x1000);
+ 		dd_tlb_flush();
+ 	}
++	dd.slot[s].generation = generation;
+ 	iova = DD_IOVA_BASE + (uint64_t)s * DD_SLOT_BYTES + ((uintptr_t)pixels & 0xfff);
+ 	return iova;
+ }
+@@ -953,7 +963,7 @@ hakios_dd_seam_key(void)
+  * True once the display reads it; false = nothing changed (copy it, as before).
+  */
+ bool
+-hakios_dd_show(const void *pixels, uint32_t width, uint32_t height, uint32_t stride)
++hakios_dd_show(const void *pixels, uint32_t width, uint32_t height, uint32_t stride, uint32_t generation)
+ {
+ 	static uint32_t on = ~0u;
+ 	uint64_t iova;
+@@ -1001,9 +1011,14 @@ hakios_dd_show(const void *pixels, uint32_t width, uint32_t height, uint32_t str
+ 	if (!dd.ready && !dd_setup()) {
+ 		return false;
+ 	}
+-	if ((iova = dd_map(pixels, stride * (height - 1) + width * 4)) == 0 || (iova >> 32) != 0) {
++	uint64_t t0 = mach_absolute_time(), t1;
++
++	if ((iova = dd_map(pixels, stride * (height - 1) + width * 4, generation)) == 0 || (iova >> 32) != 0) {
+ 		return false;
+ 	}
++	t1 = mach_absolute_time();
++	dd.t_map += t1 - t0;
++	t0 = t1;
+ #define DD_SEAM_MORE 2u
+ 	for (unsigned p = 0; p < 2; p++) {
+ 		vm_offset_t vig = dd.mdp + (p ? DD_VIG1 : DD_VIG0), rec = vig + DD_REC, sc = vig + DD_SCALER;
+@@ -1061,11 +1076,16 @@ hakios_dd_show(const void *pixels, uint32_t width, uint32_t height, uint32_t str
+ 		wr(sc + 0x04, 1u | 3u << 16 | 1u << 31 | 1u << 14 | 1u << 10 | 1u << 29);
+ 	}
+ 	__asm__ volatile ("dsb sy" ::: "memory");
++	t1 = mach_absolute_time();
++	dd.t_regs += t1 - t0;
++	t0 = t1;
+ 	if (!dd_flush_wait()) {
+ 		if (dd.unlatched == 1) {
+ 			say("dd: a flush was not taken within 50 ms (kicked %u)\n", dd.kicked);
+ 		}
+ 	}
++	dd.t_flush += mach_absolute_time() - t0;
++	dd.timed++;
+ 	dd.shown++;
+ 	if (!dd.showing || (dd.shown & 1023) == 1) {
+ 		say("dd: showing %ux%u (%u bytes a row) at IOVA %#llx; %u frames: %u taken, %u needed a start, %u not taken, %u slot "
+@@ -1076,6 +1096,24 @@ hakios_dd_show(const void *pixels, uint32_t width, uint32_t height, uint32_t str
+ 	return true;
+ }
+ 
++/* (12-30) where each frame's time went, since the last call: the pages into a slot, the registers, the wait for the latch */
++void
++hakios_dd_stats(void)
++{
++	uint64_t m, r, f;
++
++	if (dd.timed == 0) {
++		return;
++	}
++	absolutetime_to_nanoseconds(dd.t_map, &m);
++	absolutetime_to_nanoseconds(dd.t_regs, &r);
++	absolutetime_to_nanoseconds(dd.t_flush, &f);
++	say("dd: per frame: map %llu us, registers %llu us, the wait for the latch %llu us; %u frames (%u remaps, %u kicks, %u not taken)\n",
++	    m / dd.timed / 1000, r / dd.timed / 1000, f / dd.timed / 1000, dd.timed, dd.remaps, dd.kicked, dd.unlatched);
++	dd.t_map = dd.t_regs = dd.t_flush = 0;
++	dd.timed = 0;
++}
++
+ /* the pipes back on UEFI's framebuffer, as it left them (the display driver draws into it again) */
+ void
+ hakios_dd_off(void)
+diff --git a/drivers/iokit/MiniIOMobileFramebuffer.cpp b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+index 8b37620..f0d2104 100644
+--- a/drivers/iokit/MiniIOMobileFramebuffer.cpp
++++ b/drivers/iokit/MiniIOMobileFramebuffer.cpp
+@@ -188,8 +188,11 @@ static TUNABLE(uint32_t, gDoubleBuffer, "fb_double", 0);
+ static TUNABLE(uint32_t, gThreads, "fb_threads", 4);
+ /* Boot-arg fb_direct=1 (popsicle, 2026-12-07): the display reads whole-display frames itself, no copy (see show()). */
+ static TUNABLE(uint32_t, gDirect, "fb_direct", 1);      /* (default since kernel.dd2-1207, owner OK'd 12-07) */
+-extern "C" bool hakios_dd_show(const void * pixels, uint32_t width, uint32_t height, uint32_t stride);
++/* (12-30) fb_direct_log=1: the page walk of the surface behind the "direct: ... contiguous runs" line every 2000 swaps */
++static TUNABLE(uint32_t, gDirectLog, "fb_direct_log", 0);
++extern "C" bool hakios_dd_show(const void * pixels, uint32_t width, uint32_t height, uint32_t stride, uint32_t generation);
+ extern "C" void hakios_dd_off(void);
++extern "C" void hakios_dd_stats(void);
+ /*
+  * Boot-arg fb_neon=0: a pixel at a time, as before (popsicle, 2026-11-25). fb_one=0: with fb_double=1, the copy to the panel's
+  * memory after the whole frame is drawn, as before; by default, when one layer covers the panel and no readout is waited
+@@ -558,6 +561,7 @@ public:
+ 	/* how the display is doing: frames and time spent drawing them here since fStatSince */
+ 	uint32_t        fStatFrames;
+ 	uint64_t        fStatSince, fStatDrawing;
++	uint64_t        fStatIdle;             /* (12-30) how long the presenter waited for a swap (the server's commit tail) */
+ 	/* ... and how evenly: the time from each frame to the next, counted by the millisecond (the last count: longer) */
+ 	uint64_t        fLastFrame;
+ 	uint32_t        fFrameTimes[FRAME_TIMES + 1], fFramePauses, fFrameLongest;
+@@ -2439,10 +2443,13 @@ IOMobileFramebuffer::presenter(void)
+ 	bool bound = false;
+ 
+ 	for (;;) {
++		uint64_t waitBegan = mach_absolute_time();
++
+ 		IOLockLock(fSwapLock);
+ 		while (fSwapsWaiting == 0) {
+ 			IOLockSleep(fSwapLock, fSwap, THREAD_UNINT);
+ 		}
++		fStatIdle += mach_absolute_time() - waitBegan;
+ 		memcpy(swap, fSwap[fSwapFirst], SWAP_SIZE);
+ 		memcpy(surfaces, fSwapSurfaces[fSwapFirst], sizeof(surfaces));
+ 		IOLockUnlock(fSwapLock);
+@@ -2639,7 +2646,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 					}
+ 					__asm__ volatile ("dsb sy" ::: "memory");
+ 				}
+-				direct = hakios_dd_show(held->pixels(), held->info.width, held->info.height, held->info.bytesPerRow);
++				direct = hakios_dd_show(held->pixels(), held->info.width, held->info.height, held->info.bytesPerRow, held->generation);
+ 				if (direct) {
+ 					mirrorOffer(held);      /* (12-09) the rear mirror */
+ 				}
+@@ -2780,7 +2787,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 		if (s == NULL) {
+ 			continue;
+ 		}
+-		if ((report || fSwapsShown % 2000 == 0) && s->pixels() != NULL) {
++		if ((report || (gDirectLog != 0 && fSwapsShown % 2000 == 0)) && s->pixels() != NULL) {
+ 			/*
+ 			 * (popsicle 2026-12-07, direct display step 1) Whether the display could fetch this surface itself: its pixels'
+ 			 * physical address, row pitch, and in how many physically contiguous runs its bytes lie (the display's source pipe
+@@ -2947,6 +2954,10 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 		IOLog("MiniIOMobileFramebuffer: %u swaps came before the GPU work of their surface, %u of them shown without it; "
+ 		    "%u read by the display itself (fb_direct)\n", fStatStale, fStatStaleShown, fStatDirect);
+ 		fStatDirect = 0;
++		hakios_dd_stats();
++		IOLog("MiniIOMobileFramebuffer: the presenter waited %llu us for a swap (the server's commit)\n",
++		    fStatIdle / fStatFrames / NSEC_PER_USEC);
++		fStatIdle = 0;
+ 		{
+ 			/*
+ 			 * (popsicle, 2026-11-25) is it slow for want of a clock, or of a turn on its core? 20000 dependent additions, one a
+diff --git a/drivers/iokit/MiniIOSurface.cpp b/drivers/iokit/MiniIOSurface.cpp
+index 77128d7..2319c78 100644
+--- a/drivers/iokit/MiniIOSurface.cpp
++++ b/drivers/iokit/MiniIOSurface.cpp
+@@ -121,6 +121,7 @@ static IOLock *         gSurfaceLock;
+ static OSArray *        gBridgedKeys;
+ static MiniIOSurface *  gSurfaceTable[MINISURF_TABLE_SIZE];     /* index = surface number; [0] unused */
+ static uint32_t         gSurfaceNext = 1;
++static uint32_t         gSurfaceGeneration;    /* (12-30) ++ for every surface made */
+ static uint32_t         gSurfaceCount;
+ static uint64_t         gSurfaceBytes;
+ static uint32_t         gSurfaceUnheld;         /* surfaces around client memory that could not be made (said a few times) */
+@@ -823,6 +824,7 @@ surfaceCreate(OSDictionary * props, IOReturn * error)
+ 	}
+ 	s->sid = sid;
+ 	s->holders = 1;
++	s->generation = ++gSurfaceGeneration;
+ 	info->sid = sid;
+ 	info->traceID = sid;
+ 	gSurfaceTable[sid] = s;                 /* the table owns the object until the last holder goes */
+diff --git a/drivers/iokit/MiniIOSurface.h b/drivers/iokit/MiniIOSurface.h
+index eae28f3..7b31144 100644
+--- a/drivers/iokit/MiniIOSurface.h
++++ b/drivers/iokit/MiniIOSurface.h
+@@ -141,6 +141,7 @@ public:
+ 	 */
+ 	IOBufferMemoryDescriptor *      snapshot;
+ 	uint32_t                        snapshotSeed;
++	uint32_t                        generation;     /* (12-30) new for every surface made: the display's page tables skip their walk for the one they were made for */
+ 	uint32_t                        drawn;          /* the GPU's last submission that names the pixels (0: none; BoardGPU.cpp) */
+ 	uint32_t                        cpuSynced;      /* ... the one a lock last waited for, its rows out of the cache (surfaceSyncWithGPU) */
+ 	/*

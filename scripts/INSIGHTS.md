@@ -169,3 +169,30 @@ and from our own experiments on the phone. Links to the sources are in `PORTING-
   (Metal device) — done earlier; this one is for CollectionsPoster.
 - Current cmdline (497 chars): tu_gen8=127 adsp_mic_ios=2 mg_keep=1 m2v_memoryless=1 gpu8_speed=11 wallpaper_raster=0
   (th_gtrip=850 dropped to fit). The user reported the phone "much more responsive" with gpu8_speed=11.
+
+## FPS 78 -> 120: the presenter's latch wait, W vs P, dd_map cache (2026-12-30, arena.ai Agent mode)
+
+- The presenter's "6220 us each in the driver" is NOT CPU work: `fStatDrawing` is measured from after the GPU fence
+  to the end of `show()`, and that includes `dd_flush_wait()` (drivers/board/backlight.c): it writes `CTL_FLUSH`
+  (`ctl+0x18 = 1<<0|1<<1|1<<17`) and polls `(rd(ctl+0x18) & 3) == 0` with `delay(100)` until the DPU takes the flush
+  at the next frame start. `touch_lat=1` lines (`tl: v ... composed - shown`): avg 4.69 ms, min 0.53 ms over 265
+  frames in xnu-log41 — a uniform 0..8.33 ms latch wait (avg = work 0.55 + 8.33/2), not a 60 Hz lock (that would
+  pile up at one value). Pure dd work ~0.55 ms.
+- The swap is returned only at the end of `show()` (after the latch) and `swapQueue()` returns 1 with `fb_direct`
+  (dd4 anti-flicker), so the serial chain per frame is: server commit tail (CA/RenderBox/m2v encode -> swap queued,
+  ~2.8-4 ms; `fStatHeld=0` in both logs: the queue is never full) + GPU fence (3.74 ms) + work (0.55 ms) + latch
+  wait (uniform 0..8.33). W = commit tail + fence + work ~ 7.2-8.6 ms straddles the 8.33 ms panel period -> CA
+  paces commits on its own clock, the flush-write phase drifts against the panel boundary: intermittent 120-locked
+  stretches (frames <10 ms) and slipped ~78 stretches (10-18 ms).
+- Fixes applied (kernel `mach.ufs-root-734f79fe72a3`, patch `kernel/dd-map-cache.patch`):
+  - `dd_map()` skips its per-frame ~3080-page `kvtophys` walk when the same IOSurface comes back: MiniIOSurface has
+    a new `generation` counter (++ per surface created, `surfaceCreate`), the dd slot stores it, a hit returns the
+    same IOVA without the walk. Sound because a live surface's pages cannot change (VA reuse gets a new generation).
+  - the every-2000th-swap debug page walk (`fSwapsShown % 2000 == 0`, the "direct: ... contiguous runs" line) is now
+    gated behind `fb_direct_log=1` (default 0).
+  - diagnostics in the 5 s stats: `dd: per frame: map X us, registers Y us, the wait for the latch Z us` and
+    `MiniIOMobileFramebuffer: the presenter waited X us for a swap (the server's commit)`.
+- Next lever if the numbers still straddle P (arena): return swap(N) at the end of show(N+1) (one latch late) with
+  `fb_queue=2` (new boot arg e.g. `fb_late=1`) — commit+GPU of N+1 overlap N's display. Early return before the
+  flush wait is unsafe (dd4 flicker). `fb_frameinfo=1` is a worthwhile one-boot diagnostic (CA's assumed vs actual
+  latch phase; `tl: fi` lines with touch_lat=1).
