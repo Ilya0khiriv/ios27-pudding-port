@@ -156,3 +156,16 @@ and from our own experiments on the phone. Links to the sources are in `PORTING-
 - FPS tweaks that made no difference: gpu8_speed=11 (826 MHz — boots fine, 902 MHz gpu8_speed=12 fails GPU start),
   gpu8_frame_us=8333. fb_hz default in our tree is 120 (MiniIOMobileFramebuffer.cpp: `TUNABLE(..., "fb_hz", 120)`).
   `promotion=1` does not exist as a boot arg in pandora's tree (IsPromoted is hard-coded false in publishModes()).
+
+## Dynamic wallpaper animation: wallpaper_raster=0 (2026-12-30)
+
+- The CollectionsPoster ("dynamic" / Collections) wallpaper animates once `wallpaper_raster=0` is in the cmdline:
+  `components/wallpaper/inject_wallpaper.m` (libhakios-wallpaper, injected into CollectionsPoster) defaults to
+  `wallpaper_raster=2` — any layer with >= 2 CAShapeLayer sublayers is drawn once into a CGImage via
+  renderInContext:, set as `contents`, and its shape layers hidden; it only redraws when the shape layers' model
+  properties change. That flattens the poster's animation into a still image. With `wallpaper_raster=0` the log
+  says `hakios: wallpaper: left as it is (wallpaper_raster=0)` and the wallpaper animates.
+- The Weather/Dynamic VFX wallpapers (WeatherPoster, DynamicBackgroundPosterExtension) needed the HM_POSTERS list
+  (Metal device) — done earlier; this one is for CollectionsPoster.
+- Current cmdline (497 chars): tu_gen8=127 adsp_mic_ios=2 mg_keep=1 m2v_memoryless=1 gpu8_speed=11 wallpaper_raster=0
+  (th_gtrip=850 dropped to fit). The user reported the phone "much more responsive" with gpu8_speed=11.
