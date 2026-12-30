@@ -424,3 +424,16 @@ and from our own experiments on the phone. Links to the sources are in `PORTING-
 - Sources tarball sources/kernel-src.tar.gz refreshed with the patched sources. Test matrix T0-T6 in the answer:
   T0 watchdog print; T1 `oem stop`; T2 `oem stop fastboot`; T3 `oem fastboot`; T4 sysctl hw.loader.fastboot=1;
   T5 channel-death repro (15 min idle + get_staged); T6 host_wdt=1 + untethered removed.
+
+## Patch 05 verified: the loader's USB channel now self-heals (2026-12-30 15:38)
+
+- boot_b 174f6be2 (loader 01-03 + 05, kernel 9968de3f, Auto-Lock rootfs) on the phone: after the boot, with no host
+  traffic, the log shows `usb: no host word for 35/65/95/125 s: both endpoints re-armed` then
+  `usb: no host word for 185 s: the device protocol is restarted` -> `usb: started`; the channel answered `oem log` +
+  `get_staged` (1.3 MB) right after. A second idle cycle (display off: `hw.backlight.power = 1` then `= 0` from
+  SpringBoard) again ended with `the device protocol is restarted` -> `usb: started` and the channel answered again
+  at 15:38:28. So the 12-30 "channel died after idle/display-off" is fixed (H2/H3 healed by the 30 s re-arm + 150 s
+  protocol restart; H1 drained 8 events/pass).
+- Notes: the loader's print does not render %u ("usb: state u", "usb: event u") — cosmetic; `oem fastboot` from the
+  xnuloader channel to bootloader fastboot worked in ~15 s (again); a `fastboot flash` interrupted mid-write (device
+  vanished) left boot_b intact (phone booted the old build).
