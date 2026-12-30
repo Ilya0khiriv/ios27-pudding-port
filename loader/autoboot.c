@@ -764,6 +764,14 @@ autoboot(struct payload_info *pi)
 			}
 			first[k] = 0;
 			menu_slot_part = first;
+				if (fastboot_flag_take()) {
+					/* (12-30) the once-flag: the last fastboot way out left it; the start the
+					 * host asked for is this loader's fastboot, then it is as always */
+					print("ios-hyper: the fastboot flag was set: this loader's fastboot\n");
+					fastboot_clear_reason();
+					pi->usb_mode = 1;
+					return 0;
+				}
 		}
 				fastboot_clear_reason();
 				dpu_stride_probe();

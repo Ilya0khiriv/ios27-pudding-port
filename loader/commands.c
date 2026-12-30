@@ -1,4 +1,70 @@
 /* Part of the loader (included by loader.c, not compiled alone): the commands taken over USB. */
+
+/*
+ * (12-30) A tap or a swipe the kernel is to perform: written into the loader_live mailbox (the same
+ * memory "oem stop" knocks on), which the kernel polls 30 times a second and performs through the
+ * window server's own touch queue (bsd/dev/board/input.c, hw.touch.*). The coordinates are pixels
+ * of the panel, made 0..65535 of here by the screen's size.
+ */
+#define TOUCH_REQ_MAGIC3        0x584e554c49564533ULL   /* "XNULIVE3" */
+
+static uint64_t
+fb_num(const char **s)
+{
+	uint64_t v = 0;
+
+	while (**s == ' ') {
+		(*s)++;
+	}
+	while (**s >= '0' && **s <= '9') {
+		v = v * 10 + (uint64_t)(**s - '0');
+		(*s)++;
+	}
+	return v;
+}
+
+static uint32_t
+touch_unit(uint64_t pixels, uint64_t of)
+{
+	return pixels >= of ? 65535u : (uint32_t)(pixels * 65535u / of);
+}
+
+static void
+touch_command(const char *cmd, int swipe)
+{
+	struct kernel_live *live = (struct kernel_live *)(uintptr_t)running_live;
+	const char *s = cmd + (swipe ? 10 : 8);         /* past "oem swipe " / "oem tap " */
+	uint64_t x0, y0, x1 = 0, y1 = 0, ms = 0;
+
+	if (running_live == NULL) {
+		fb_reply("FAIL", "no kernel is running");
+		return;
+	}
+	if (live->magic3 != TOUCH_REQ_MAGIC3) {
+		fb_reply("FAIL", "the kernel does not take touches (an older kernel)");
+		return;
+	}
+	x0 = fb_num(&s);
+	y0 = fb_num(&s);
+	if (swipe) {
+		x1 = fb_num(&s);
+		y1 = fb_num(&s);
+	}
+	ms = fb_num(&s);
+	if (ms == 0) {
+		ms = 200;
+	}
+	if (x0 == 0 && y0 == 0) {
+		fb_reply("FAIL", "oem tap X Y | oem swipe X1 Y1 X2 Y2 [MS], pixels of the panel");
+		return;
+	}
+	live->touch_xy0 = (uint64_t)touch_unit(x0, SCREEN.width) | (uint64_t)touch_unit(y0, SCREEN.height) << 16;
+	live->touch_xy1 = (uint64_t)touch_unit(x1, SCREEN.width) | (uint64_t)touch_unit(y1, SCREEN.height) << 16;
+	live->touch_req = (uint64_t)(swipe ? 1u : 0u) | 9u << 8 | ms << 16;
+	live->touch_seq++;
+	fb_reply("OKAY", "");
+}
+
 static void
 fb_command(char *cmd)
 {
@@ -12,11 +78,19 @@ fb_command(char *cmd)
 		    starts_with(cmd, "oem sound") || starts_with(cmd, "oem clearscreen") || starts_with(cmd, "oem memmap"))) {
 			fb_reply("FAIL", "a kernel is running (oem stop ends it)");
 		} else if (starts_with(cmd, "oem stop")) {
-			/* the kernel looks at this once a second and comes back as it does when its time is up */
+			/* the kernel looks at this once a second and comes back as it does when its time is up;
+			 * (12-30) "oem stop fastboot": the orderly end of the run, then the bootloader's fastboot
+			 * instead of the restart into iOS -- the mark and the flag are written after the kernel
+			 * is gone (loader.c), so nothing races them */
 			if (busy) {
 				((struct kernel_live *)(uintptr_t)running_live)->stop = 1;
+				if (starts_with(cmd + 8, " fastboot")) {
+					stop_to_fastboot = 1;
+				}
 			}
 			fb_reply("OKAY", "");
+		} else if (starts_with(cmd, "oem tap ") || starts_with(cmd, "oem swipe ")) {
+			touch_command(cmd, starts_with(cmd, "oem swipe "));
 		} else if (starts_with(cmd, "getvar:")) {
 			const char *var = cmd + 7;
 			if (str_eq(var, "product")) {
@@ -356,7 +430,7 @@ fb_command(char *cmd)
 		} else if (starts_with(cmd, "reboot") || starts_with(cmd, "oem reboot")) {
 			fb_reply("OKAY", "");
 			BS->stall(200000);
-			ST->rt->reset_system(0 /* EfiResetCold */, 0, 0, NULL);
+			reboot();	/* (12-30) the same way as every way out: the log written first, PSCI first */
 		} else {
 			fb_reply("FAIL", "unknown command");
 		}
@@ -369,36 +443,70 @@ fb_command(char *cmd)
  * the screen and the log be had while it lasts.
  */
 static void
+usb_handle_one(uint32_t msg, uint64_t size, usb_device_event_data *data, char *cmd, unsigned cmd_len)
+{
+        uint64_t n;
+
+        (void)size;
+        if (!usb_rx_queued && usb_connected && !EFI_ERROR(USB->send(USB_EP_OUT, 511, usb_rx_buf))) {
+                usb_rx_queued = 1;
+        }
+        if (msg == UsbDeviceEventDeviceStateChange) {
+                print("usb: state %u (was connected %d)\n", (uint64_t)data->device_state, usb_connected);
+                usb_connected = (data->device_state == UsbDeviceStateConnected);
+                usb_rx_queued = 0;
+                usb_in_busy = 0;        /* (12-30) a bus reset or a replug leaves nothing armed */
+                return;
+        }
+        if (msg == UsbDeviceEventTransferNotification && data->transfer.endpoint_index == USB_EP_IN) {
+                if (usb_in_busy) {
+                        usb_in_busy = 0;
+                        print("usb: the IN endpoint free again (status %u)\n", (uint64_t)data->transfer.status);
+                }
+                return;
+        }
+        if (msg != UsbDeviceEventTransferNotification || data->transfer.endpoint_index != USB_EP_OUT) {
+                /* (12-30) what the controller says that is not a transfer or a state: said once (the
+                 * pump above keeps draining it either way) */
+                static unsigned unknown_said;
+                if (unknown_said++ < 3) {
+                        print("usb: event %u of the controller (not a transfer, not a state)\n", (uint64_t)msg);
+                }
+                return;
+        }
+        usb_rx_queued = 0;
+        if (data->transfer.status != UsbDeviceTransferStatusCompleteOK || data->transfer.bytes_completed == 0) {
+                return;
+        }
+        n = data->transfer.bytes_completed < cmd_len - 1 ? data->transfer.bytes_completed : cmd_len - 1;
+        memcpy(cmd, usb_rx_buf, (size_t)n);
+        cmd[n] = 0;
+        fb_command(cmd);
+}
+
+static void
 usb_poll_command(void)
 {
-	uint32_t msg = UsbDeviceEventNoEvent;
-	uint64_t size = 0, n;
-	usb_device_event_data data;
-	char cmd[128];
+        uint32_t msg;
+        uint64_t size = 0;
+        usb_device_event_data data;
+        char cmd[128];
 
-	if (USB == NULL) {
-		return;         /* this run was not started over USB */
-	}
-	if (!usb_rx_queued && usb_connected && !EFI_ERROR(USB->send(USB_EP_OUT, 511, usb_rx_buf))) {
-		usb_rx_queued = 1;
-	}
-	USB->handle_event(&msg, &size, &data);
-	if (msg == UsbDeviceEventDeviceStateChange) {
-		usb_connected = (data.device_state == UsbDeviceStateConnected);
-		usb_rx_queued = 0;
-		return;
-	}
-	if (msg != UsbDeviceEventTransferNotification || data.transfer.endpoint_index != USB_EP_OUT) {
-		return;
-	}
-	usb_rx_queued = 0;
-	if (data.transfer.status != UsbDeviceTransferStatusCompleteOK || data.transfer.bytes_completed == 0) {
-		return;
-	}
-	n = data.transfer.bytes_completed < sizeof(cmd) - 1 ? data.transfer.bytes_completed : sizeof(cmd) - 1;
-	memcpy(cmd, usb_rx_buf, (size_t)n);
-	cmd[n] = 0;
-	fb_command(cmd);
+        if (USB == NULL) {
+                return;         /* this run was not started over USB */
+        }
+        usb_health();
+        /* (12-30, patch 05) drain what the controller has: one event a pass left a kind this loop did not
+         * know (the protocol also reports OEM events) stuck at the queue's head for good */
+        for (unsigned pumped = 0; pumped < 8; pumped++) {
+                msg = UsbDeviceEventNoEvent;
+                size = 0;
+                USB->handle_event(&msg, &size, &data);
+                if (msg == UsbDeviceEventNoEvent) {
+                        break;
+                }
+                usb_handle_one(msg, size, &data, cmd, sizeof(cmd));
+        }
 }
 
 static void
