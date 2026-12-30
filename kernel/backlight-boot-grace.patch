@@ -1,0 +1,92 @@
+diff --git a/components/brightness/inject_backlight.c b/components/brightness/inject_backlight.c
+index 17ac93b..c36bad8 100644
+--- a/components/brightness/inject_backlight.c
++++ b/components/brightness/inject_backlight.c
+@@ -240,6 +240,7 @@ mode_name_init(void)
+  * the UI is still coming up); after the grace ends, honor the real timeout so the phone auto-locks on
+  * inactivity like a normal iPhone. */
+ static void reset_after_grace(void);
++static void boot_grace_start(void);
+ static bool boot_grace = true;
+ static double
+ timeout(id self, SEL selector, double base)
+@@ -270,9 +271,8 @@ idle_timer_init(void)
+ 	 * 27's SBIdleTimerGlobalCoordinator has no +sharedInstance to reset it with. The real Auto-Lock timeout from the start.
+ 	 */
+ 	(void)timeout;
+-	(void)reset_after_grace;
+-	boot_grace = false;
+-	say("hakios: SpringBoard: idle timer left as iOS sets it (no boot grace): Auto-Lock is live\n");
++	(void)boot_grace_start;
++	say("hakios: SpringBoard: idle timer left as iOS sets it: Auto-Lock is live (boot grace: reset every 10 s for 180 s)\n");
+ }
+ 
+ /*
+@@ -287,6 +287,7 @@ idle_timer_init(void)
+  */
+ #include <pthread.h>
+ 
++static id grace_coordinator;           /* (12-30) the SBIdleTimerGlobalCoordinator seen in a reset call: the boot grace resets through it */
+ static unsigned telephony_depth;       /* > 0 while -[SBTelephonyManager updateSpringBoard] runs on the main thread */
+ static id telephony;                   /* that manager (SpringBoard keeps it for its whole life) */
+ static unsigned passed, dropped;
+@@ -343,12 +344,13 @@ my_update(id self, SEL _cmd)
+ 
+ typedef void (*reset_reason_fn)(id, SEL, id);
+ static reset_reason_fn orig_reset_reason;
+-static void my_reset_reason(id self, SEL _cmd, id reason) { if (reset_allowed(reason)) orig_reset_reason(self, _cmd, reason); }
++static void my_reset_reason(id self, SEL _cmd, id reason) { grace_coordinator = self; if (reset_allowed(reason)) orig_reset_reason(self, _cmd, reason); }
+ typedef void (*reset_source_fn)(id, SEL, id, id);
+ static reset_source_fn orig_reset_source;
+ static void
+ my_reset_source(id self, SEL _cmd, id source, id reason)
+ {
++	grace_coordinator = self;
+ 	if (reset_allowed(reason)) orig_reset_source(self, _cmd, source, reason);
+ }
+ typedef void (*reset_ideal_fn)(id, SEL, double, id);
+@@ -356,8 +358,36 @@ static reset_ideal_fn orig_reset_ideal;
+ static void
+ my_reset_ideal(id self, SEL _cmd, double at_least, id reason)
+ {
++	grace_coordinator = self;
+ 	if (reset_allowed(reason)) orig_reset_ideal(self, _cmd, at_least, reason);
+ }
++
++/*
++ * (12-30) a bounded boot grace: the idle timer is reset every 10 s for the first 180 s after SpringBoard starts, so the lock
++ * screen does not dim or go dark while the UI is still coming up; after that the real Auto-Lock timeout runs.
++ * (Not the old +24 h: that value was worked into the timer at boot and stayed there.)
++ */
++static void
++boot_grace_start(void)
++{
++	static dispatch_source_t grace;
++
++	grace = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
++	dispatch_source_set_timer(grace, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), 10 * NSEC_PER_SEC, NSEC_PER_SEC);
++	dispatch_source_set_event_handler(grace, ^{
++		static unsigned ticks;
++
++		if (++ticks > 18) {
++			dispatch_source_cancel(grace);
++			say("hakios: SpringBoard: boot grace over (180 s): Auto-Lock is live\n");
++			return;
++		}
++		if (grace_coordinator != nil && orig_reset_reason != NULL) {
++			orig_reset_reason(grace_coordinator, sel_registerName("resetIdleTimerForReason:"), (id)CFSTR("hakios: boot grace"));
++		}
++	});
++	dispatch_resume(grace);
++}
+ typedef void (*expire_fn)(id, SEL, id);
+ static expire_fn orig_expire;
+ static void
+@@ -436,6 +466,7 @@ backlight_init(void)
+ 
+ 	idle_timer_init();
+ 	idle_resets_init();
++	boot_grace_start();
+ 	mode_name_init();
+ 	complete_sel = sel_registerName("didCompleteTransitionToDisplayMode:withError:");
+ 	done = interface ? class_getInstanceMethod(interface, complete_sel) : NULL;

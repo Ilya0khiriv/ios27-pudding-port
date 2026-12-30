@@ -291,3 +291,27 @@ and from our own experiments on the phone. Links to the sources are in `PORTING-
   - boot arg display_colour=0 disables it; gate on profile.board popsicle/pandora -> we added pudding.
 - Ported into hyper-90a5447 (patch kernel/dd-map-cache.patch), kernel mach.ufs-root-c72042821829, boot_b 4f6b695b.
   Verify after flash: no "selector 55 not implemented"; `colour: change N (asked M times): on; of 32768: red ...`.
+
+## Lock-screen freeze of 4f6b695b (kernel c7204282 + Auto-Lock-live rootfs) and the bounded boot grace (2026-12-30 07:57)
+
+- Symptom: 4f6b695b boots to the lock screen (regulatory "!" badge) but swipe-up does nothing; 614037f5 (old kernel
+  + old rootfs) works. 0aa36381 (kernel 734f79fe + new rootfs) also froze. A full power-off/on restores booting.
+  NOTE: `fastboot get_staged` returns the copy staged by the last `fastboot oem log` — always run `oem log` first
+  (a stale staged copy had made it look as if the boot hung at the mpss PAS step).
+- arena.ai (Agent mode) verdict on our diff: dd_lock deadlock ruled out (both holders bounded: presenter
+  dd_show_frame incl. dd_flush_wait <= ~50 ms; hakios_display_colour: dsi_reachable <= 2x10 ms + math + MMIO; lock
+  order dd_lock -> scan_lock one-way; upstream ships the same, live-tested 12-22). Swap give-back sites checked:
+  only swapGiveBack() and the presenter pop touch fSwapFirst/fSwapsWaiting. Top suspect: the Auto-Lock/display-mode
+  path running for the FIRST time on this phone — the old rootfs held the idle timer +24 h; the rebuilt
+  libhakios-backlight ("Auto-Lock is live, no boot grace") lets SpringBoard's idle timer fire ~10 s after the last
+  touch -> first Dim->Off transition -> hw.backlight.power -> kernel apply_dark + DCS 0x28 -> if that wedges on the
+  pudding panel (or the lib's typed hooks fail on 27.3 -> Darwin's BLS backlight watchdog aborts SpringBoard), the
+  lock screen stays frozen. Second suspect: the first-ever DSPP/PCC colour flush (selector 55 arrives at
+  window-server bring-up, before the lock screen renders — one grep of "colour:" in the new log settles it).
+- Fix candidate: bounded boot grace in components/brightness/inject_backlight.c (kernel/backlight-boot-grace.patch):
+  capture the SBIdleTimerGlobalCoordinator instance in the reset hooks and reset the idle timer every 10 s for the
+  first 180 s after SpringBoard starts (not the old +24 h, which got baked into the timer at boot and could not be
+  re-asked on 27). Build boot_b eaae67af = kernel c7204282 + rootfs with the grace lib.
+- Diagnostic protocol for the next re-flash: `oem log` then `get_staged` at T and T+60 s at the frozen state;
+  grep "dd: per frame", "the presenter waited", "colour:", "idle timer", "display mode", "boot grace", "BLS",
+  "watchdog", "SIGTERM". Optional boot args: display_colour=0 (colour path off), bl_trace=1 (every display mode).
