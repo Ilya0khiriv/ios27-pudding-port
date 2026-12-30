@@ -1,3 +1,8 @@
+# Compiled boot files (latest build, 2026-12-30 23:19 UTC, kernel mach.ufs-root-0ee5f9a808ec, loader with USB restart after a recording)
+
+- `boot_b-avb.img` (100663296 B, sha256 3424119a9108664fd6618f8037baa114451e2277814a00e4e45502bba3e5dd3e; also `boot_b-0ee5f9a8-usb-restart.img`) — slot_b boot image, daily cmdline (th_gtrip=850, no rec args), loader restarts the USB device (stop + start) before entering its command loop when the kernel returns a screen recording.
+- `loader.efi` (sha256 94e74ec69e2c0208cc1bc4856f8e738cc8eee551d3ff89ac590072ba2dff1fb7), `payload-menu.bin` (sha256 98f2eb984966f128e75669a54f2d943e4f0df48f8108303f7809fb2f7457c020), `test-boot.img` (sha256 52d83fe46ae35d1f02aed16000d7a4feae95000cec9274121af02839eca22901).
+
 # Compiled boot files (latest build, 2026-12-30 23:05 UTC, kernel mach.ufs-root-0ee5f9a808ec)
 
 New in this build: screen-recording handoff for screenshots over USB (`rec_secs`/`rec_start`/`rec_mb` boot args) — loader stays in its USB command loop when the kernel returns a screen recording (`oem recording` then `get_staged`); kernel sets `recorded = held` for direct (dd) frames too; the daily cmdline is restored (`th_gtrip=850`, no rec args, 476 chars). Verified boot: dd direct active, presenter cpu 1, audio hostclock 19.2 MHz, core 0 doze on. Note: `rec_secs!=0` disables the dd path (gRecSeconds == 0 condition) and the `recording begins` line has not been observed yet.
