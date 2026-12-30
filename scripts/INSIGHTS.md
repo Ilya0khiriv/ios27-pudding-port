@@ -315,3 +315,13 @@ and from our own experiments on the phone. Links to the sources are in `PORTING-
 - Diagnostic protocol for the next re-flash: `oem log` then `get_staged` at T and T+60 s at the frozen state;
   grep "dd: per frame", "the presenter waited", "colour:", "idle timer", "display mode", "boot grace", "BLS",
   "watchdog", "SIGTERM". Optional boot args: display_colour=0 (colour path off), bl_trace=1 (every display mode).
+
+## Diagnostic image c55a4312 (2026-12-30 08:04)
+
+- boot_b c55a4312 = kernel 1ae9f67a (c7204282 with `display_colour` defaulting to 0 — colour/PCC path off unless
+  display_colour=1) + rootfs with `bl_trace` defaulting to on (every display-mode transition logged) and the 180 s
+  boot grace. Source defaults were reverted after the build (colour on, bl_trace off) — only this image has them.
+- Test order: flash eaae67af (grace, colour on) first; if it freezes at the lock screen immediately, flash c55a4312:
+  boots + log shows "colour: ..." absent and "hakios: SpringBoard: display mode ..." lines → the colour path is the
+  culprit; still freezes → neither grace nor colour → the rebuilt rootfs libs or the dd_map/fb_late kernel diff.
+- Log protocol: `fastboot oem log` THEN `fastboot get_staged` (get_staged returns the last staged copy).
