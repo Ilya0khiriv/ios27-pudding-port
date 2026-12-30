@@ -1,0 +1,108 @@
+# 01 — the USB channel does not die any more (the 12-30 "channel died" fix)
+#
+# Root cause (from the snapshot's code):
+#   usb.c usb_wait() abandons any in-flight transfer after 3 s when a kernel runs
+#   (usb.c:122-125, by design), but the transfer is LEFT ARMED in the vendor controller:
+#   abort_xfer exists in usb_device_protocol (efi.h:250) and is never called. A staged
+#   upload chunk the host did not take within 3 s (minutes of host idle -> port power
+#   management) then blocks every later reply: USB->send(EP_IN) is refused / never
+#   completes, the host sees timeouts on everything, the loader core itself is fine and
+#   keeps polling (matches: oem log OK once, get_staged "Uploading ..." 0 bytes, later
+#   everything times out, phone alive, no OTHER_CPU_HUNG because the heartbeat was fine).
+#
+# Files: loader/src/usb.c, loader/src/commands.c
+
+--- a/loader/src/usb.c
++++ b/loader/src/usb.c
+@@ -55,6 +55,7 @@ usb_dummy_notify(void *event, void *ctx)
+ static int
+ usb_start(void)
+ {
++	static int usb_started;	/* (12-30) called again after autoboot's flag path: once is enough */
+ 	static const efi_guid usb_guid = HAKIOS_USB_DEVICE_GUID;
+ 	static const efi_guid qcom_usb_guid = QCOM_USB_DEVICE_GUID;
+ 	static const efi_guid init_guid = QCOM_USB_INIT_EVENT_GUID;
+@@ -63,6 +64,10 @@
+ 	static usb_device_descriptor_set set;
+ 	void *event;
+ 
++	if (usb_started) {
++		return USB != NULL;
++	}
++
+ 	if (EFI_ERROR(BS->locate_protocol(&usb_guid, NULL, (void **)&USB))) {
+@@ -94,8 +99,9 @@
+ 	if (EFI_ERROR(USB->allocate_transfer_buffer(USB_CHUNK, (void **)&usb_rx_buf)) ||
+ 	    EFI_ERROR(USB->allocate_transfer_buffer(USB_CHUNK, (void **)&usb_tx_buf))) {
+ 		print("usb: no transfer buffers\n");
+ 		return 0;
+ 	}
++	usb_started = 1;
+ 	print("usb: started\n");
+ 	return 1;
+ }
+@@ -120,8 +126,14 @@
+ 		/* with a kernel running, a host that went away must not keep this core from watching it */
+ 		if (running_live != NULL && READ_SYSREG(CNTVCT_EL0) - began > 3 * freq) {
+-			return -1;
++			/* (12-30) the transfer is cancelled, not left armed: one left armed has every later
++			 * send on the endpoint refused, and the channel looks dead while this core is fine
++			 * (the owner's 12-30 loss of the channel: an upload the host did not take in 3 s) */
++			(void)USB->abort_xfer(endpoint);
++			print("usb: the host did not take the transfer on %x in 3 s: cancelled\n", (uint64_t)endpoint);
++			return -1;
+ 		}
+@@ -135,6 +147,7 @@
+ static int usb_rx_queued;       /* usb_poll_command() has left the receive for the next command with the controller */
++static int usb_in_busy;         /* (12-30) an IN transfer may still be armed (an upload cut short): the next send cancels it */
+ 
+ static int64_t
+ usb_rx(uint8_t *buf, uint64_t len)
+@@ -148,7 +161,8 @@
+ static int64_t
+ usb_tx(const uint8_t *data, uint64_t len)
+ {
++	int64_t sent;
++
+ 	if (data != usb_tx_buf) {
+ 		memcpy(usb_tx_buf, data, len);
+ 	}
++	if (usb_in_busy) {
++		/* (12-30) the one before never completed: cancel it, or this send is refused and every
++		 * answer after it is lost (the channel looked dead while the core was fine) */
++		(void)USB->abort_xfer(USB_EP_IN);
++		usb_in_busy = 0;
++		print("usb: a send on the IN endpoint was still armed: cancelled first\n");
++	}
+ 	if (EFI_ERROR(USB->send(USB_EP_IN, len, usb_tx_buf))) {
+ 		return -1;
+ 	}
+-	return usb_wait(USB_EP_IN);
++	sent = usb_wait(USB_EP_IN);
++	if (sent < 0) {
++		usb_in_busy = 1;	/* (12-30) abandoned or failed: armed until an event says otherwise */
++	}
++	return sent;
+ }
+
+--- a/loader/src/commands.c
++++ b/loader/src/commands.c
+@@ -395,7 +395,8 @@ (inside usb_poll_command)
+ 	if (msg == UsbDeviceEventDeviceStateChange) {
++		print("usb: state %u (was connected %d)\n", (uint64_t)data.device_state, usb_connected);
+ 		usb_connected = (data.device_state == UsbDeviceStateConnected);
+ 		usb_rx_queued = 0;
++		usb_in_busy = 0;	/* (12-30) a bus reset or a replug leaves nothing armed */
+ 		return;
+ 	}
+-	if (msg != UsbDeviceEventTransferNotification || data.transfer.endpoint_index != USB_EP_OUT) {
++	if (msg == UsbDeviceEventTransferNotification && data.transfer.endpoint_index == USB_EP_IN) {
++		if (usb_in_busy) {
++			usb_in_busy = 0;
++			print("usb: the IN endpoint free again (status %u)\n", (uint64_t)data.transfer.status);
++		}
++		return;
++	}
++	if (msg != UsbDeviceEventTransferNotification || data.transfer.endpoint_index != USB_EP_OUT) {
+ 		return;
+ 	}

@@ -1,0 +1,91 @@
+# 03 — the watchdog made usable, the episodes made capturable
+#
+# - host_wdt=1 (NEW boot arg): the PC is the petter. The loader feeds the Haven watchdog only
+#   while the host has spoken within HOST_SILENCE_SECONDS (180 s), and the kernel is NOT told to
+#   feed it (no hv_wdt_pet=1 on the command line). No host word for 180 s -> the watchdog bites
+#   (~60 s, run.c's wdt_set_ms) -> reset, whatever iOS is doing. Bench/diagnostic mode; daily
+#   boots keep untethered=1 as today.
+#   NOTE: before this patch the PC dead-man was impossible to express: run.c added hv_wdt_pet=1
+#   whenever the watchdog was armed, so a live kernel always defeated the host gating.
+# - wdt_arm() now prints on every exit (the "status ret=..." line was missing from your logs with
+#   no explanation; the next boot's log decides why).
+# - flush_log() every 30 s of a run: an episode that ends in a lost channel or a stuck core leaves
+#   its lines on logdump (write_logs itself refuses while the kernel owns the storage and says so
+#   twice at most).
+# - the exception hook resets through PSCI first (the runtime reset is the fallback).
+#
+# Files: loader/src/base.c, loader/src/run.c, loader/src/othercore_start.c,
+#        loader/src/watchdog.c, loader/src/exception.c
+
+--- a/loader/src/base.c
++++ b/loader/src/base.c
+@@ -13,2 +13,3 @@
+ static int loader_untethered;
++static int host_wdt;	/* (12-30) host_wdt=1: the PC is the watchdog's petter (bench: it goes silent, the phone resets) */
+ 
+--- a/loader/src/run.c
++++ b/loader/src/run.c
+@@ -262,2 +262,12 @@
+ 	if (loader_untethered) {
+ 		print("watchdog: untethered -- fed by the kernel's heartbeat, not the host (the PC may be unplugged)\n");
+ 	}
++	for (const char *c = pi.cmdline; *c; c++) {
++		if (starts_with(c, "host_wdt=1")) {
++			host_wdt = 1;
++			break;
++		}
++	}
++	if (host_wdt) {
++		print("watchdog: host_wdt -- the PC is the petter: no host word for %d s and one bite resets the phone\n",
++		    (uint64_t)HOST_SILENCE_SECONDS);
++	}
+ 	for (const char *c = pi.cmdline; *c; c++) {
+ 		if (starts_with(c, "core0_doze=0")) {
+@@ -368,2 +378,3 @@
+-	if (wdt_armed) {
++	/* (12-30) host_wdt=1: the kernel must not feed it, or the PC dead-man is defeated */
++	if (wdt_armed && !host_wdt) {
+ 		for (const char *c = "hv_wdt_pet=1 "; *c && n < BOOT_LINE_LENGTH - 1; c++) {
+ 			ba->commandLine[n++] = *c;
+ 		}
+ 	}
+
+--- a/loader/src/othercore_start.c
++++ b/loader/src/othercore_start.c
+@@ -164,3 +164,11 @@
+ 			}
+ 		}
++		/* (12-30) the loader's log onto logdump every 30 s for as long as the kernel runs: an episode
++		 * that ends in a lost channel or a stuck core leaves its lines behind. write_logs itself
++		 * refuses while the kernel's transfer list is in the controller, and says so twice at most. */
++		if (seconds_since(started) >= noted + 30) {
++			noted = seconds_since(started);
++			flush_log();
++		}
+ 		/*
+ 		 * After that this core only watches: no interrupts (the kernel reprograms the interrupt
+@@ -199,2 +210,2 @@
+ 		if (wdt_armed && seconds_since(last_pet) >= 5 &&
+-		    (loader_untethered ? arrived : seconds_since(started) < budget + 60)) {
++		    (loader_untethered || host_wdt ? arrived : seconds_since(started) < budget + 60)) {
+ 			wdt_pet();
+ 			last_pet = READ_SYSREG(CNTVCT_EL0);
+ 		}
+
+--- a/loader/src/watchdog.c
++++ b/loader/src/watchdog.c
+@@ -65,3 +65,4 @@
+ 	if (PLAT == &platform_qemu_virt) {
+-		return; /* SMC is not routed anywhere useful on QEMU virt */
++		print("watchdog: not armed (QEMU virt: the SMC goes nowhere)\n");
++		return;
+ 	}
+
+--- a/loader/src/exception.c
++++ b/loader/src/exception.c
+@@ -20,2 +20,3 @@
+ 	flush_log();
++	psci_call(0x84000009u, 0, 0, 0);	/* (12-30) PSCI first: the firmware resets the SoC whatever the fault was */
+ 	ST->rt->reset_system(0 /* EfiResetCold */, 0, 0, NULL);
+ 	for (;;) {
+ 	}

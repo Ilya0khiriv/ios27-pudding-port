@@ -1,0 +1,104 @@
+# 04 — the kernel leg: hw.loader.fastboot (sysctl) -> SDAM mark -> loader_return(5)
+#
+# The on-device trigger for "reboot to the bootloader's fastboot" when iOS is alive (including a
+# frozen SpringBoard -- it is a kernel thread, not userland): as root from anywhere in iOS,
+#   sysctl hw.loader.fastboot=1
+# A thread writes the PMK8850 SDAM restart@48 = 0x02 << 1 through the kernel's own SERIALIZED
+# arbiter use (buttons.c's lock -- the loader's off-core write raced this bus and was dropped,
+# drivers/board/buttons.c: "with two at once the arbiter drops one"), then returns to the loader
+# with reason 5; the loader (patch 02) marks once more after the kernel is gone and resets into
+# the bootloader's fastboot.
+#
+# File: kernel bsd/dev/board/buttons.c (in your repo: bsd/dev/board/buttons.c)
+# NOTE: buttons.c's arb is mapped when buttons=1 and the SoC file lists spmi { } -- your cmdline
+# has buttons=1. If arb.channels == 0 the function says so and the loader's own mark still runs.
+# The two includes at the top of the block: skip either if the file already has it.
+
+--- a/kernel/bsd/dev/board/buttons.c
++++ b/kernel/bsd/dev/board/buttons.c
+@@ -104,2 +104,110 @@ (right after hakios_spmi_unlock()'s body)
+ }
++
++/*
++ * ---- (12-30) the bootloader's fastboot, asked for from iOS: hw.loader.fastboot ---------------------
++ * XBL reads the PMK8850 SDAM's restart@48 (slave 0, peripheral 0x71, the reason in bits 7:1) at
++ * every start and goes into its fastboot while it says 0x02 << 1 -- the same register the loader
++ * writes from its own channel (the loader's return.c fastboot_mark()). That write races this bus's
++ * traffic from here ("with two at once the arbiter drops one") and was dropped under a running
++ * iOS; from here it goes through the one serialized arbiter use, on the thread the sysctl starts.
++ */
++#include <mach/kern_return.h>
++#include <kern/thread.h>
++#include <sys/sysctl.h>
++
++extern void loader_return(void);
++extern uint64_t loader_return_why;
++
++#define HAKIOS_FASTBOOT_REASON_BOOTLOADER       0x02u
++
++bool hakios_spmi_sdam_mark(uint8_t reason);
++bool
++hakios_spmi_sdam_mark(uint8_t reason)
++{
++	uint32_t take = ~0u;
++	const char *problem;
++	bool ok;
++
++	if (arb.channels == 0) {
++		printf("buttons: hw.loader.fastboot: the arbiter is not mapped (needs buttons=1 and the SoC's spmi { })\n");
++		return false;
++	}
++	for (uint32_t n = 0; n < arb.channels; n++) {
++		uint32_t map = hakios_spmi_channel_map(&arb, n);
++
++		if (map == 0 || SPMI_ID_OF(map) != 0x071) {
++			continue;
++		}
++		/* ours to write through first (find_channel's rule): the owner table must say our system */
++		if (take == ~0u || hakios_spmi_channel_owner(&arb, n) == arb.system) {
++			take = n;
++		}
++	}
++	if (take == ~0u) {
++		printf("buttons: hw.loader.fastboot: no channel of the arbiter is the SDAM 0x071\n");
++		return false;
++	}
++	hakios_spmi_lock();
++	problem = hakios_spmi_write(hakios_spmi_observer(&arb, (uint16_t)take), 0x48, (uint8_t)(reason << 1));
++	hakios_spmi_unlock();
++	ok = problem == NULL;
++	printf("buttons: hw.loader.fastboot: the restart reason %s (channel %u)%s\n", ok ? "written" : "NOT written",
++	    take, ok ? "" : problem);
++	return ok;
++}
++
++static void
++fastboot_return_thread(void *parameter, wait_result_t result)
++{
++#pragma unused(parameter, result)
++
++	printf("buttons: hw.loader.fastboot: back to the loader (reason 5)\n");
++	loader_return_why = 5;
++	loader_return();        /* quiesces everything and jumps; back only if no loader listens */
++}
++
++static int
++sysctl_fastboot SYSCTL_HANDLER_ARGS
++{
++#pragma unused(oidp, arg1, arg2)
++	int value = 0, changed = 0;
++	int error = sysctl_io_number(req, value, sizeof(value), &value, &changed);
++	thread_t thread;
++
++	if (error != 0 || !changed || value != 1) {
++		return error;
++	}
++	if (kernel_thread_start(fastboot_return_thread, NULL, &thread) == KERN_SUCCESS) {
++		thread_deallocate(thread);
++	}
++	return 0;
++}
++
++SYSCTL_NODE(_hw, OID_AUTO, loader, CTLFLAG_RW | CTLFLAG_LOCKED, 0, "the resident loader");
++SYSCTL_PROC(_hw_loader, OID_AUTO, fastboot, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
++    sysctl_fastboot, "I", "1: write the SDAM restart reason and return to the loader for a fastboot reset");

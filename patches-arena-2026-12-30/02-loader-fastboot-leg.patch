@@ -1,0 +1,214 @@
+# 02 — the reliable fastboot legs (loader side)
+#
+# New/changed PC surface, in order of preference while iOS runs (even with SpringBoard frozen):
+#   1. fastboot oem stop fastboot   (NEW) iOS does its full orderly return (loader_stop_poll ->
+#      loader_return(): adreno/wifi/adsp/mpss stop, UFS closed), and only after the kernel is gone
+#      does the loader write the SDAM restart reason AND the logdump once-flag -- nothing races
+#      them -- then resets into the bootloader's fastboot. The most reliable PC->fastboot path.
+#   2. fastboot oem fastboot        (as before) immediate SDAM mark + reset; mark now 12 tries,
+#      50 ms apart, 50 ms poll (was 3 tries, 10 ms, 20 ms) -- the fallback when the kernel is
+#      unreachable. The once-flag cannot be written here while iOS runs (the kernel owns the
+#      storage) and says so in the log.
+#   3. fastboot oem stop            (as before) orderly reboot back into iOS.
+#   4. fastboot reboot              now through reboot(): log written first, PSCI first (was a bare
+#      reset_system that lost the log and skipped hc_take_back).
+#   5. kernel reason 5 (hw.loader.fastboot, patch 04) lands in run.c and takes the same no-race
+#     path as (1) in loader.c.
+#   The logdump once-flag: set by every fastboot way out when UEFI owns the storage; read and
+#   cleared by autoboot() before the menu -- the next start lands in the loader's own fastboot
+#   (xnuloader), from where `oem fastboot` proceeds with flag+mark both writable.
+#
+# Files: loader/src/return.c, loader/src/commands.c, loader/src/run.c, loader/loader.c, loader/src/autoboot.c
+
+--- a/loader/src/return.c
++++ b/loader/src/return.c
+@@ -42,3 +42,3 @@
+-	uint64_t t0, limit = READ_SYSREG(CNTFRQ_EL0) / 50;      /* (12-30) 20 ms (was 2 ms) */
++	uint64_t t0, limit = READ_SYSREG(CNTFRQ_EL0) / 20;      /* (12-30) 50 ms (was 2 ms) */
+@@ -88,7 +88,7 @@
+ /*
+  * (12-30) The SDAM write races the kernel's own SPMI traffic (buttons, battery, torch: "with two at once the arbiter drops
+- * one"): tried three times, 10 ms apart, before the reason is called not written.
++ * one"): tried twelve times, 50 ms apart, before the reason is called not written.
+  */
+ static int
+ fastboot_mark(uint8_t reason)
+ {
+-	for (unsigned attempt = 0; attempt < 3; attempt++) {
++	for (unsigned attempt = 0; attempt < 12; attempt++) {
+ 		if (fastboot_mark_once(reason)) {
+ 			return 1;
+ 		}
+-		if (attempt < 2) {
++		if (attempt < 11) {
+ 			uint64_t t0 = READ_SYSREG(CNTVCT_EL0);
+ 
+-			print("ios-hyper: fastboot: the SDAM write %d of 3 did not land, again\n", (uint64_t)(attempt + 1));
+-			while (READ_SYSREG(CNTVCT_EL0) - t0 < READ_SYSREG(CNTFRQ_EL0) / 100) {      /* 10 ms */
++			print("ios-hyper: fastboot: the SDAM write %d of 12 did not land, again\n", (uint64_t)(attempt + 1));
++			while (READ_SYSREG(CNTVCT_EL0) - t0 < READ_SYSREG(CNTFRQ_EL0) / 20) {       /* 50 ms */
+ 			}
+ 		}
+ 	}
+ 	return 0;
+ }
+@@ -118,6 +118,72 @@
+ static void
+ fastboot_clear_reason(void)
+ {
+ 	print("ios-hyper: the restart reason cleared: %s\n", fastboot_mark(0) ? "yes" : "NOT cleared");
+ }
++
++/*
++ * (12-30) One-shot "the next start goes to this loader's fastboot": one block at the END of the log
++ * partition (logdump; the log itself is written from its first block, so the last block is free).
++ * Set by the fastboot ways out -- it lands only while UEFI's transfer list is in the controller,
++ * i.e. after the kernel is gone (oem stop fastboot, the returns) or while no kernel runs; from
++ * iOS alone the kernel owns the storage and the SDAM reason is the way (buttons.c hw.loader.fastboot).
++ */
++#define FASTBOOT_FLAG_MAGIC     0x31f37f6247544f4eULL   /* just a made-up word */
++struct fastboot_flag {
++	uint64_t magic;
++	uint32_t on;
++	uint32_t on_flipped;
++};
++static uint8_t fastboot_flag_block[0x1000];
++
++static void
++fastboot_flag_set(void)
++{
++	efi_block_io *bio = find_log_partition();
++	struct fastboot_flag flag = { FASTBOOT_FLAG_MAGIC, 1, ~1u };
++	uint32_t bs;
++
++	if (bio == NULL || bio->media->last_block == 0 || bio->media->block_size == 0 ||
++	    bio->media->block_size > sizeof(fastboot_flag_block)) {
++		print("ios-hyper: fastboot: the flag not written (no logdump, or its block is an odd size)\n");
++		return;
++	}
++	if (!hc_list_is_uefis()) {
++		print("ios-hyper: fastboot: the flag not written (the kernel owns the storage; the SDAM reason carries it)\n");
++		return;
++	}
++	bs = bio->media->block_size;
++	memset(fastboot_flag_block, 0, sizeof(fastboot_flag_block));
++	memcpy(fastboot_flag_block, &flag, sizeof(flag));
++	if (EFI_ERROR(bio->write_blocks(bio, bio->media->media_id, bio->media->last_block, bs, fastboot_flag_block))) {
++		print("ios-hyper: fastboot: the flag not written (the write failed)\n");
++	}
++}
++
++static int
++fastboot_flag_take(void)
++{
++	efi_block_io *bio = find_log_partition();
++	struct fastboot_flag flag;
++	uint32_t bs;
++
++	if (bio == NULL || bio->media->last_block == 0 ||
++	    bio->media->block_size == 0 || bio->media->block_size > sizeof(fastboot_flag_block) ||
++	    bio->media->block_size < sizeof(flag)) {
++		return 0;
++	}
++	bs = bio->media->block_size;
++	if (EFI_ERROR(bio->read_blocks(bio, bio->media->media_id, bio->media->last_block, bs, fastboot_flag_block))) {
++		return 0;
++	}
++	memcpy(&flag, fastboot_flag_block, sizeof(flag));
++	if (flag.magic != FASTBOOT_FLAG_MAGIC || flag.on != 1 || flag.on_flipped != ~1u) {
++		return 0;
++	}
++	memset(fastboot_flag_block, 0, bs);     /* read and cleared in one visit */
++	(void)bio->write_blocks(bio, bio->media->media_id, bio->media->last_block, bs, fastboot_flag_block);
++	return 1;
++}
+ 
+ static void
+ fastboot_reboot(void)
+ {
++	fastboot_flag_set();    /* (12-30) first: it lands only while UEFI's transfer list is in the controller */
+ 	print("ios-hyper: fastboot: %s\n", fastboot_mark(FASTBOOT_REASON_BOOTLOADER) ? "the restart reason is written" : "NOT written");
+ 	reboot();
+ }
+@@ -131,3 +197,5 @@
+ static int kernel_power_off;
++static int kernel_fastboot;    /* (12-30) the kernel came back asking for the bootloader's fastboot (reason 5) */
++static int stop_to_fastboot;   /* (12-30) "oem stop fastboot": the orderly end of the run, then fastboot */
+ 
+ static void
+
+--- a/loader/src/commands.c
++++ b/loader/src/commands.c
+@@ -14,7 +14,14 @@
+ 		} else if (starts_with(cmd, "oem stop")) {
+-			/* the kernel looks at this once a second and comes back as it does when its time is up */
++			/* the kernel looks at this once a second and comes back as it does when its time is up;
++			 * (12-30) "oem stop fastboot": the orderly end of the run, then the bootloader's fastboot
++			 * instead of the restart into iOS -- the mark and the flag are written after the kernel
++			 * is gone (loader.c), so nothing races them */
+ 			if (busy) {
+ 				((struct kernel_live *)(uintptr_t)running_live)->stop = 1;
++				if (starts_with(cmd + 8, " fastboot")) {
++					stop_to_fastboot = 1;
++				}
+ 			}
+ 			fb_reply("OKAY", "");
+@@ -356,3 +363,3 @@
+ 		} else if (starts_with(cmd, "reboot") || starts_with(cmd, "oem reboot")) {
+ 			fb_reply("OKAY", "");
+ 			BS->stall(200000);
+-			ST->rt->reset_system(0 /* EfiResetCold */, 0, 0, NULL);
++			reboot();	/* (12-30) the same way as every way out: the log written first, PSCI first */
+ 		} else {
+
+--- a/loader/src/run.c
++++ b/loader/src/run.c
+@@ -901,4 +901,9 @@
+ 		} else if (reason == 3) {
+ 			print("the kernel halted (iOS's Shut Down): the phone is to be switched off\n");
+ 			set_result("halted", klog_len, 0);
+ 			kernel_power_off = 1;
++		} else if (reason == 5) {
++			/* (12-30) hw.loader.fastboot (bsd/dev/board/buttons.c): the kernel wrote the SDAM
++			 * reason itself through its own arbiter use and came back for the fastboot reset */
++			print("the kernel asks for the bootloader's fastboot\n");
++			set_result("fastboot", klog_len, 0);
++			kernel_fastboot = 1;
+ 		} else {
+ 			set_result("returned", klog_len, 0);
+ 		}
+
+--- a/loader/loader.c
++++ b/loader/loader.c
+@@ -148,6 +148,14 @@
+ 		if (run_kernel(0, 0)) {
+ 			if (kernel_power_off) {
+ 				hc_take_back("before the switched-off mark");
+ 				menu_off_mark(menu_slot_part, 1);       /* (autoboot.c: a cable that wakes it again: dark) */
+ 				power_off();
+ 			}
++			if (stop_to_fastboot || kernel_fastboot) {
++				/* (12-30) oem stop fastboot / hw.loader.fastboot: the kernel is gone and the
++				 * storage is UEFI's again (run.c: hc_take_back "the kernel came back"), so the
++				 * mark and the flag land without a race; the next start is fastboot (autoboot.c) */
++				stop_to_fastboot = 0;
++				kernel_fastboot = 0;
++				fastboot_reboot();
++			}
+ 			reboot();
+ 		}
+
+--- a/loader/src/autoboot.c
++++ b/loader/src/autoboot.c
+@@ -766,2 +766,9 @@
+ 			}
++				if (fastboot_flag_take()) {
++					/* (12-30) the once-flag: the last fastboot way out left it; the start the
++					 * host asked for is this loader's fastboot, then it is as always */
++					print("ios-hyper: the fastboot flag was set: this loader's fastboot\n");
++					fastboot_clear_reason();
++					pi->usb_mode = 1;
++					return 0;
++				}
+ 				fastboot_clear_reason();
+ 				dpu_stride_probe();

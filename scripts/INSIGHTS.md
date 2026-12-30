@@ -402,3 +402,25 @@ and from our own experiments on the phone. Links to the sources are in `PORTING-
   "idle timer left as iOS sets it (no boot grace): Auto-Lock is live" (components/brightness/inject_backlight.c),
   rebuilt inj26 + rootfs + boot_b 6905549b (kernel c7204282, videodec, ICON_FIX 5, gallery reset, loader reboot fix).
   This re-enables the screen timeout / Auto-Lock the user asked for; not yet flashed (phone on c9f2f377).
+
+## "Always reboot from iOS no matter the state" + the channel-death fix (arena patches applied 2026-12-30 14:50)
+
+- Arena (Agent mode, /tmp/reboot_always_answer.txt, insights /tmp/arena_insights_reboot_always.md) root cause of the
+  "channel died": usb.c usb_wait() abandons a transfer after 3 s when a kernel runs but never cancels it (abort_xfer
+  in usb_device_protocol never called); a stalled staged-upload chunk (get_staged, 1 MiB chunks) leaves the IN
+  endpoint armed; every later reply sends on the busy endpoint -> refused -> timeouts while the loader core keeps
+  polling; one fastboot reboot squeaked through on the host's port reset (DeviceStateChange flushes endpoint state).
+  Nothing resets the phone because only kernel-heartbeat silence triggers OTHER_CPU_HUNG, not channel silence.
+- Four patches (patches-arena-2026-12-30/01..04, applied to sources; hunk headers were miscounted so they were
+  re-counted with fixpatch.py, loader.c hunk inserted by hand):
+  01 usb.c + commands.c: abort_xfer on abandon, usb_in_busy tracking, cancel before send, log state changes.
+  02 return.c/commands.c/run.c/loader.c/autoboot.c: new `oem stop` and `oem stop fastboot` (orderly loader_return ->
+     SDAM mark + logdump once-flag -> reset into bootloader fastboot), fastboot_mark 12 tries x 50 ms, PSCI-first
+     reboot path (no bare reset_system), kernel reason 5 path, logdump once-flag read/cleared in autoboot().
+  03 base.c/run.c/othercore_start.c/watchdog.c/exception.c: wdt_arm print on every exit, host_wdt=1 boot arg (PC is
+     the only Haven petter; PC silence 180 s -> bite -> reset), 30 s flush_log, PSCI in the exception hook.
+  04 kernel bsd/dev/board/buttons.c: hakios_spmi_sdam_mark() via the serialized SPMI stack + sysctl
+     hw.loader.fastboot=1 -> SDAM mark -> loader_return(5).
+- Sources tarball sources/kernel-src.tar.gz refreshed with the patched sources. Test matrix T0-T6 in the answer:
+  T0 watchdog print; T1 `oem stop`; T2 `oem stop fastboot`; T3 `oem fastboot`; T4 sysctl hw.loader.fastboot=1;
+  T5 channel-death repro (15 min idle + get_staged); T6 host_wdt=1 + untethered removed.
