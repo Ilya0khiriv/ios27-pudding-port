@@ -1,3 +1,17 @@
+# Compiled boot files (latest build, 2026-12-30 22:29 UTC, kernel mach.ufs-root-c48af4c6b1d9)
+
+Fixes in this build (arena.ai audit — heat / audio-video stutter):
+- audio: `hostclock_24C69.h` (24C69 shared-cache addresses, from `gen_hostclock_24c69.py`) + `TIMESTAMP_PERIOD` 32768 → audio host clock patched to 19.2 MHz (CoreAudio 64/64, AudioToolboxCore 6/6, AudioToolbox 112/112, AudioSession 6/6), audio I/O skips 0 (was: 24A437 table → "left at 24 MHz" → stutter). Sources: components/audio/audio_plugin.c, components/audio/hostclock_24C69.h, gen_hostclock_24c69.py.
+- cmdline: `core0_doze=0` dropped → core 0 (loader USB) dozes between polls (`core 0: dozes when the storage is quiet for 2 ms`), USB log access unchanged (loader usb health v2 restarts on 30 s host silence).
+- kernel: presenter bound to a slow core that is not cpu 0 (`hakios_bind_slow_core` skips cpu 0 in arch/arm64/kernel/psci_smp.c) → `the presenter on cpu 1, a slower core`, helpers on cpu 3/4.
+- kernel: thermal guard parks the prime cores only at step 9 (`TH_GUARD_PARK` = `TH_GUARD_MOST` in drivers/board/thermal.c) instead of at step 2 — the GPU ceiling keeps stepping instead.
+- reboot to fastboot from iOS: `fastboot oem fastboot` over the loader's USB (xnuloader) → SDAM restart reason 0x02<<1 → cold reset → bootloader fastboot; the loader clears the sticky reason at its next menu start.
+
+- `boot_b-avb.img` (100663296 B, sha256 66daae08ad53e75530648fbad72888eeecb4199ef8e9f01e1e23f73530580b51; also saved as `boot_b-c48af4c6.img`) — slot_b boot image (flash: `fastboot flash boot_b boot_b-avb.img`).
+- `test-boot.img` (2682880 B, sha256 55a5afd39882bd709d28a7c5693d8e7f7a24072afaf2049de5914e434dca6743) — RAM-boot test image.
+- `loader.efi` (467456 B, sha256 678a2c7ccea91dc295d5067865a859959a72c87d0805014b54ab0c7c0656fa9c) — ios-hyper loader.
+- `payload-menu.bin` (467632 B, sha256 5cd89aeca87a1f164fa61a7add5072802ad661ed8715e3fa708b1b5c653f5f0d) — payload (menu, 5 s, autoboot boot_b).
+
 # Compiled boot files (latest build, 2026-12-30 07:57, cmdline 500 chars: tu_gen8=127 adsp_mic_ios=2 mg_keep=1 m2v_memoryless=1 gpu8_speed=11 (826 MHz) wallpaper_raster=0 th_gtrip=850 (guard trips at 85 C); fb_hz default 120, gpu8_preempt default 1, fb_double default 0; HM_POSTERS includes WeatherPoster, DynamicBackgroundPosterExtension, GradientBackgroundPosterExtension, WeatherFace; metal2vulkan 2d78d33a + iDroid PR #5787 hand-applied)
 
 New in this build: `libhakios-backlight` with a bounded boot grace (idle timer reset every 10 s for 180 s after SpringBoard starts, then the real Auto-Lock) — candidate fix for the 4f6b695b lock-screen freeze (kernel/dd-map-cache.patch, kernel/backlight-boot-grace.patch). Kernel `mach.ufs-root-c72042821829`: Night Shift / True Tone — selector 55 kFBMethodSetMatrix + hakios_display_colour() + colour_core.h from ios-hyper main 2026-12-19, pudding gate, dd_lock; plus `mach.ufs-root-734f79fe72a3`'s dd_map cache, patch in `kernel/dd-map-cache.patch`; rootfs rebuilt with `gallery-tiles-reset.sh` VERSION 1230a so stale empty gallery tile caches are moved aside on the next boot and PosterBoard recaptures them; iconagent ICON_FIX 5 from ios-hyper 1369a6e: wide-colour retry for the document-icon paper, icon store emptied once more; libhakios-backlight rebuilt: idle timer left as iOS sets it (Auto-Lock live, no +24h keep-awake hold); libhakios-videodec.dylib now included: FFmpeg n7.1 static H.264/HEVC software decoder registered with VideoToolbox — it was missing from the rootfs because external/ffmpeg had never been built):
