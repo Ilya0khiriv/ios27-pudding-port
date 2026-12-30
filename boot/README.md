@@ -1,3 +1,12 @@
+# Compiled boot files (latest build, 2026-12-30 23:05 UTC, kernel mach.ufs-root-0ee5f9a808ec)
+
+New in this build: screen-recording handoff for screenshots over USB (`rec_secs`/`rec_start`/`rec_mb` boot args) — loader stays in its USB command loop when the kernel returns a screen recording (`oem recording` then `get_staged`); kernel sets `recorded = held` for direct (dd) frames too; the daily cmdline is restored (`th_gtrip=850`, no rec args, 476 chars). Verified boot: dd direct active, presenter cpu 1, audio hostclock 19.2 MHz, core 0 doze on. Note: `rec_secs!=0` disables the dd path (gRecSeconds == 0 condition) and the `recording begins` line has not been observed yet.
+
+- `boot_b-avb.img` (100663296 B, sha256 d9133d5e93ef5ac2aa14850138f6cd9e205fbb0f012689b0ff1671f027672baf; also `boot_b-0ee5f9a8.img`) — slot_b boot image.
+- `test-boot.img` (2682880 B, sha256 ff84d3cad8766a66b127fa5003a566383753a2e6f10e281db894d9de54d4c503) — RAM-boot test image.
+- `loader.efi` (467968 B, sha256 9c1c24cd81d3393997b4a7e7c07a67cac46f4d2a7e54aab2f93c91fc8db1a7b6) — ios-hyper loader (with recording-stays-USB patch).
+- `payload-menu.bin` (468144 B, sha256 85d21ea973860cd74eeb2437d2d47ae53eb858941a6e051c583edc4e33f96a97) — payload (menu, 5 s, autoboot boot_b).
+
 # Compiled boot files (latest build, 2026-12-30 22:29 UTC, kernel mach.ufs-root-c48af4c6b1d9)
 
 Fixes in this build (arena.ai audit — heat / audio-video stutter):
