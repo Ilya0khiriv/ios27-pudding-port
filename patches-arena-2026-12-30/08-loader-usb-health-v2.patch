@@ -1,0 +1,115 @@
+--- a/loader/src/usb.c
++++ b/loader/src/usb.c
+@@ -100,7 +100,10 @@
+ 		return 0;
+ 	}
+ 	usb_started = 1;
+-	print("usb: started\n");
++	usb_connected = 1;      /* (12-30, v2) start_ex says the gadget is up: do not wait for a state
++	                         * event that may never come -- the state lines correct us if it lies.
++	                         * With it 0, usb_health() stayed silent for good (2b84c64f's shape). */
++	print("usb: started (connected)\n");
+ 	return 1;
+ }
+ 
+@@ -146,7 +149,7 @@
+ 			static uint32_t strange;
+ 
+ 			if (++strange == 1 || strange % 500 == 0) {
+-				print("usb: waiting: event %u that is neither a transfer nor a state\n", (uint64_t)msg);
++				print("usb: waiting: event %d that is neither a transfer nor a state\n", (int)msg);
+ 			}
+ 			if (strange > 1000) {
+ 				(void)USB->abort_xfer(endpoint);
+--- a/loader/src/commands.c
++++ b/loader/src/commands.c
+@@ -438,44 +438,42 @@
+ }
+ 
+ /*
+- * (12-30) No host word for a while (a Mac that idled its USB port, or a controller whose event
+- * queue stalled): the endpoints are re-armed first; after far too long the device protocol itself
+- * is restarted, and the host sees a re-enumeration. Runs from usb_poll_command() only, so never in
+- * the middle of a command's own streaming. host_last_cmd is othercore.c's (fb_command writes it).
++ * (12-30, v2) No host word for 30 s (a Mac that idled its USB port, or a link the phone's power
++ * domains took away at idle): the device protocol is restarted -- the one thing that has healed
++ * the channel (the 30 s endpoint re-arm alone never did: builds 174f6be2 and 549129f6). The host
++ * sees a re-enumeration. Retried every 30 s for as long as the quiet lasts. Runs from
++ * usb_poll_command() only, so never in the middle of a command's own streaming: a healthy upload
++ * or download keeps host_last_cmd fresh at every chunk, so the quiet never reaches 30 s under it.
+  */
+ static void
+ usb_health(void)
+ {
+ 	uint64_t freq = READ_SYSREG(CNTFRQ_EL0), quiet = READ_SYSREG(CNTVCT_EL0) - host_last_cmd;
+-	static uint64_t acted;
++	static uint64_t acted, said;
+ 
+-	if (USB == NULL || !usb_connected) {
++	if (USB == NULL) {
+ 		return;
+ 	}
+-	if (quiet < 30 * freq) {
++	if (!usb_connected) {
++		/* (12-30, v2) said, not silent: the one shape in which this path can do nothing */
++		if (quiet >= 30 * freq && (said == 0 || READ_SYSREG(CNTVCT_EL0) - said >= 60 * freq)) {
++			said = READ_SYSREG(CNTVCT_EL0);
++			print("usb: the controller says disconnected %d s without a host word\n", (int)(quiet / freq));
++		}
+ 		return;
+ 	}
+-	if (quiet < 150 * freq) {
+-		if (acted != 0 && READ_SYSREG(CNTVCT_EL0) - acted < 30 * freq) {
+-			return;
+-		}
+-		acted = READ_SYSREG(CNTVCT_EL0);
+-		(void)USB->abort_xfer(USB_EP_OUT);
+-		(void)USB->abort_xfer(USB_EP_IN);
+-		usb_rx_queued = 0;
+-		usb_in_busy = 0;
+-		print("usb: no host word for %d s: both endpoints re-armed\n", (uint64_t)(quiet / freq));
++	if (quiet < 30 * freq) {
+ 		return;
+ 	}
+-	if (acted != 0 && READ_SYSREG(CNTVCT_EL0) - acted < 60 * freq) {
++	if (acted != 0 && READ_SYSREG(CNTVCT_EL0) - acted < 30 * freq) {
+ 		return;
+ 	}
+ 	acted = READ_SYSREG(CNTVCT_EL0);
+-	print("usb: no host word for %d s: the device protocol is restarted\n", (uint64_t)(quiet / freq));
++	print("usb: no host word for %d s: the device protocol is restarted\n", (int)(quiet / freq));
+ 	(void)USB->stop();
+ 	usb_started = 0;        /* (12-30) usb_start() runs again from the top */
+ 	if (!usb_start()) {
+-		print("usb: the restart failed: the channel stays down until the next boot\n");
++		print("usb: the restart did not start: tried again at the next 30 s\n");
+ 	}
+ }
+ 
+@@ -508,7 +506,7 @@
+ 			break;
+ 		}
+ 		if (msg == UsbDeviceEventDeviceStateChange) {
+-			print("usb: state %u (was connected %d)\n", (uint64_t)data.device_state, usb_connected);
++			print("usb: state %d (was connected %d)\n", (int)data.device_state, usb_connected);
+ 			usb_connected = (data.device_state == UsbDeviceStateConnected);
+ 			usb_rx_queued = 0;
+ 			usb_in_busy = 0;	/* (12-30) a bus reset or a replug leaves nothing armed */
+@@ -517,7 +515,7 @@
+ 		if (msg == UsbDeviceEventTransferNotification && data.transfer.endpoint_index == USB_EP_IN) {
+ 			if (usb_in_busy) {
+ 				usb_in_busy = 0;
+-				print("usb: the IN endpoint free again (status %u)\n", (uint64_t)data.transfer.status);
++				print("usb: the IN endpoint free again (status %d)\n", (int)data.transfer.status);
+ 			}
+ 			continue;
+ 		}
+@@ -527,7 +525,7 @@
+ 			static unsigned strange;
+ 
+ 			if (strange++ < 3) {
+-				print("usb: event %u that is neither a transfer nor a state\n", (uint64_t)msg);
++				print("usb: event %d that is neither a transfer nor a state\n", (int)msg);
+ 			}
+ 			continue;
+ 		}
