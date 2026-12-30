@@ -1,0 +1,97 @@
+--- a/loader/src/othercore.c
++++ b/loader/src/othercore.c
+@@ -258,6 +258,12 @@
+ 	uint64_t magic2;                /* "XNULIVE2": the kernel is new enough to have what follows */
+ 	uint64_t sound;                 /* (a virtual address too) the same for a recording of the sound */
+ 	uint64_t crumb;                 /* the last loader_checkpoint(n) the kernel passed */
++	/* (12-30) live only with magic3 "XNULIVE3": the kernel's loader_return.c has the same fields */
++	volatile uint64_t magic3;
++	volatile uint64_t touch_seq;    /* ours to write: goes up by one per touch asked for */
++	volatile uint64_t touch_req;    /* type 0 tap / 1 swipe | finger << 8 | ms << 16 */
++	volatile uint64_t touch_xy0;    /* down: x of 65535 | y << 16 */
++	volatile uint64_t touch_xy1;    /* the swipe's end: x of 65535 | y << 16 */
+ };
+ 
+ /*
+--- a/loader/src/commands.c
++++ b/loader/src/commands.c
+@@ -1,4 +1,70 @@
+ /* Part of the loader (included by loader.c, not compiled alone): the commands taken over USB. */
++
++/*
++ * (12-30) A tap or a swipe the kernel is to perform: written into the loader_live mailbox (the same
++ * memory "oem stop" knocks on), which the kernel polls 30 times a second and performs through the
++ * window server's own touch queue (bsd/dev/board/input.c, hw.touch.*). The coordinates are pixels
++ * of the panel, made 0..65535 of here by the screen's size.
++ */
++#define TOUCH_REQ_MAGIC3        0x584e554c49564533ULL   /* "XNULIVE3" */
++
++static uint64_t
++fb_num(const char **s)
++{
++	uint64_t v = 0;
++
++	while (**s == ' ') {
++		(*s)++;
++	}
++	while (**s >= '0' && **s <= '9') {
++		v = v * 10 + (uint64_t)(**s - '0');
++		(*s)++;
++	}
++	return v;
++}
++
++static uint32_t
++touch_unit(uint64_t pixels, uint64_t of)
++{
++	return pixels >= of ? 65535u : (uint32_t)(pixels * 65535u / of);
++}
++
++static void
++touch_command(const char *cmd, int swipe)
++{
++	struct kernel_live *live = (struct kernel_live *)(uintptr_t)running_live;
++	const char *s = cmd + (swipe ? 10 : 8);         /* past "oem swipe " / "oem tap " */
++	uint64_t x0, y0, x1 = 0, y1 = 0, ms = 0;
++
++	if (running_live == NULL) {
++		fb_reply("FAIL", "no kernel is running");
++		return;
++	}
++	if (live->magic3 != TOUCH_REQ_MAGIC3) {
++		fb_reply("FAIL", "the kernel does not take touches (an older kernel)");
++		return;
++	}
++	x0 = fb_num(&s);
++	y0 = fb_num(&s);
++	if (swipe) {
++		x1 = fb_num(&s);
++		y1 = fb_num(&s);
++	}
++	ms = fb_num(&s);
++	if (ms == 0) {
++		ms = 200;
++	}
++	if (x0 == 0 && y0 == 0) {
++		fb_reply("FAIL", "oem tap X Y | oem swipe X1 Y1 X2 Y2 [MS], pixels of the panel");
++		return;
++	}
++	live->touch_xy0 = (uint64_t)touch_unit(x0, SCREEN.width) | (uint64_t)touch_unit(y0, SCREEN.height) << 16;
++	live->touch_xy1 = (uint64_t)touch_unit(x1, SCREEN.width) | (uint64_t)touch_unit(y1, SCREEN.height) << 16;
++	live->touch_req = (uint64_t)(swipe ? 1u : 0u) | 9u << 8 | ms << 16;
++	live->touch_seq++;
++	fb_reply("OKAY", "");
++}
++
+ static void
+ fb_command(char *cmd)
+ {
+@@ -23,6 +89,8 @@
+ 				}
+ 			}
+ 			fb_reply("OKAY", "");
++		} else if (starts_with(cmd, "oem tap ") || starts_with(cmd, "oem swipe ")) {
++			touch_command(cmd, starts_with(cmd, "oem swipe "));
+ 		} else if (starts_with(cmd, "getvar:")) {
+ 			const char *var = cmd + 7;
+ 			if (str_eq(var, "product")) {

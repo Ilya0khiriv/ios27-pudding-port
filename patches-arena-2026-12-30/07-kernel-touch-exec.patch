@@ -1,0 +1,266 @@
+--- a/kernel/osfmk/arm64/loader_return.c
++++ b/kernel/osfmk/arm64/loader_return.c
+@@ -399,6 +399,13 @@
+ 	uint64_t magic2;                /* "XNULIVE2": what follows is there (a loader may meet an older kernel) */
+ 	const uint64_t *sound;          /* loader_sound: the same for a recording of the sound */
+ 	volatile uint64_t crumb;        /* the last loader_checkpoint(n) passed, for a watching loader */
++	/* (12-30) live with magic3 "XNULIVE3": the loader asks for touches (its commands.c
++	 * "oem tap"/"oem swipe"); bsd/dev/board/input.c polls, unpacks and performs them */
++	volatile uint64_t magic3;
++	volatile uint64_t touch_seq;    /* the loader's to write: goes up by one per request */
++	volatile uint64_t touch_req;    /* type 0 tap / 1 swipe | finger << 8 | ms << 16 */
++	volatile uint64_t touch_xy0;    /* down: x of 65535 | y << 16 */
++	volatile uint64_t touch_xy1;    /* the swipe's end: x of 65535 | y << 16 */
+ };
+ 
+ /*
+@@ -414,8 +421,38 @@
+ 	.log_wrapped = &loader_log_wrapped, .log_head = LOADER_LOG_HEAD, .log_ring = LOADER_LOG_RING,
+ 	.recording = loader_recording,
+ 	.magic2 = 0x324556494c554e58ULL, .sound = loader_sound,
++	.magic3 = 0x584e554c49564533ULL,        /* "XNULIVE3": the touch fields below are live */
+ };
+ 
++/*
++ * (12-30) The loader's touch request, taken once (bsd/dev/board/input.c performs it): 0 = nothing
++ * new; else the sequence number, and the request's fields. x and y are 0..65535 across the panel.
++ */
++uint64_t hakios_loader_touch_take(uint32_t *swipe, uint32_t *ms, uint32_t *x0, uint32_t *y0, uint32_t *x1, uint32_t *y1);
++uint64_t
++hakios_loader_touch_take(uint32_t *swipe, uint32_t *ms, uint32_t *x0, uint32_t *y0, uint32_t *x1, uint32_t *y1)
++{
++	static uint64_t taken;
++	uint64_t seq, req;
++
++	if (loader_live.magic3 != 0x584e554c49564533ULL) {
++		return 0;
++	}
++	seq = loader_live.touch_seq;
++	if (seq == taken) {
++		return 0;
++	}
++	taken = seq;
++	req = loader_live.touch_req;
++	*swipe = (uint32_t)(req & 0xff);
++	*ms = (uint32_t)(req >> 16 & 0xffff);
++	*x0 = (uint32_t)(loader_live.touch_xy0 & 0xffff);
++	*y0 = (uint32_t)(loader_live.touch_xy0 >> 16 & 0xffff);
++	*x1 = (uint32_t)(loader_live.touch_xy1 & 0xffff);
++	*y1 = (uint32_t)(loader_live.touch_xy1 >> 16 & 0xffff);
++	return seq;
++}
++
+ /* Valid from the first instruction of C code: does not depend on gVirtBase/gPhysBase being set up. */
+ static inline uint64_t
+ static_kvtophys(const void *va)
+--- a/kernel/bsd/dev/board/input.c
++++ b/kernel/bsd/dev/board/input.c
+@@ -24,6 +24,7 @@
+ #include <sys/proc.h>
+ #include <sys/board/input.h>
+ #include <sys/systm.h>
++#include <sys/sysctl.h>
+ #include <sys/uio.h>
+ #include <pexpert/pexpert.h>
+ 
+@@ -511,3 +512,174 @@
+ 		thread_deallocate(th);
+ 	}
+ }
++
++/* ---- (12-30) touches asked for by the loader ("oem tap"/"oem swipe") or by hw.touch.* ------------
++ * One at a time: the single flight below is taken, and a request arriving while one is under way
++ * is dropped with a line (the next poll, 30 times a second, takes the loader's next). The finger is
++ * neither the drivers' (0..4) nor the robot's (AT_FINGER 5), so at_real_finger() does not mistake
++ * these for a human; the window server sees it as one more finger on the panel. Coordinates are
++ * 0..65535 across the panel, as the drivers post them.
++ */
++#define TOUCH_FINGER    9
++#define TOUCH_STEP_MS   8               /* as the robot's at_swipe() */
++
++static struct {
++	volatile uint32_t busy;
++	uint32_t swipe, ms, x0, y0, x1, y1;
++} touch_gesture;
++
++uint64_t hakios_loader_touch_take(uint32_t *swipe, uint32_t *ms, uint32_t *x0, uint32_t *y0, uint32_t *x1, uint32_t *y1);
++
++static void
++touch_gesture_thread(void *arg __unused, wait_result_t w __unused)
++{
++	uint32_t swipe = touch_gesture.swipe, ms = touch_gesture.ms != 0 ? touch_gesture.ms : 200;
++	uint32_t steps = ms / TOUCH_STEP_MS;
++
++	if (swipe) {
++		steps = steps < 2 ? 2 : steps;
++		hakios_touch_post(HAKIOS_TOUCH_DOWN, TOUCH_FINGER, touch_gesture.x0, touch_gesture.y0);
++		for (uint32_t i = 1; i <= steps; i++) {
++			int64_t x = (int64_t)touch_gesture.x0 +
++			    ((int64_t)touch_gesture.x1 - (int64_t)touch_gesture.x0) * (int64_t)i / (int64_t)steps;
++			int64_t y = (int64_t)touch_gesture.y0 +
++			    ((int64_t)touch_gesture.y1 - (int64_t)touch_gesture.y0) * (int64_t)i / (int64_t)steps;
++
++			delay_for_interval(TOUCH_STEP_MS, NSEC_PER_MSEC);
++			hakios_touch_post(HAKIOS_TOUCH_MOVE, TOUCH_FINGER, (uint32_t)x, (uint32_t)y);
++		}
++		delay_for_interval(TOUCH_STEP_MS, NSEC_PER_MSEC);
++		hakios_touch_post(HAKIOS_TOUCH_UP, TOUCH_FINGER, touch_gesture.x1, touch_gesture.y1);
++	} else {
++		hakios_touch_post(HAKIOS_TOUCH_DOWN, TOUCH_FINGER, touch_gesture.x0, touch_gesture.y0);
++		delay_for_interval(50, NSEC_PER_MSEC);
++		hakios_touch_post(HAKIOS_TOUCH_UP, TOUCH_FINGER, touch_gesture.x0, touch_gesture.y0);
++	}
++	touch_gesture.busy = 0;
++}
++
++static bool
++touch_gesture_start(uint32_t swipe, uint32_t ms, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1)
++{
++	thread_t th;
++
++	if (touch_gesture.busy) {
++		return false;
++	}
++	touch_gesture.swipe = swipe;
++	touch_gesture.ms = ms;
++	touch_gesture.x0 = x0;
++	touch_gesture.y0 = y0;
++	touch_gesture.x1 = x1;
++	touch_gesture.y1 = y1;
++	touch_gesture.busy = 1;
++	if (kernel_thread_start(touch_gesture_thread, NULL, &th) != KERN_SUCCESS) {
++		touch_gesture.busy = 0;
++		return false;
++	}
++	thread_deallocate(th);
++	return true;
++}
++
++static thread_call_t touch_call;
++
++static void
++touch_poll(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
++{
++	uint32_t swipe, ms, x0, y0, x1, y1;
++	uint64_t deadline;
++
++	if (hakios_loader_touch_take(&swipe, &ms, &x0, &y0, &x1, &y1) != 0) {
++		if (!touch_gesture_start(swipe, ms, x0, y0, x1, y1)) {
++			printf("touch: a request arrived while one is under way: dropped\n");
++		}
++	}
++	clock_interval_to_deadline(33, NSEC_PER_MSEC, &deadline);
++	thread_call_enter_delayed(touch_call, deadline);
++}
++
++void hakios_touch_remote_start(void);
++void
++hakios_touch_remote_start(void)
++{
++	touch_call = thread_call_allocate(touch_poll, NULL);
++	touch_poll(NULL, NULL);
++}
++
++/* ---- hw.touch.*: the same gestures from iOS itself, as hw.backlight.* goes ----------------------- */
++static int
++touch_sys_tap SYSCTL_HANDLER_ARGS
++{
++#pragma unused(oidp, arg1, arg2)
++	uint64_t value = 0;
++	int changed = 0;
++	int error = sysctl_io_number(req, &value, sizeof(value), &value, &changed);
++
++	if (error != 0 || !changed) {
++		return error;
++	}
++	if (touch_gesture_start(0, 50, (uint32_t)(value & 0xffff), (uint32_t)(value >> 16 & 0xffff), 0, 0)) {
++		return 0;
++	}
++	return EBUSY;
++}
++
++static uint32_t touch_swipe_x0, touch_swipe_y0, touch_swipe_x1, touch_swipe_y1;
++
++static int
++touch_sys_swipe0 SYSCTL_HANDLER_ARGS
++{
++#pragma unused(oidp, arg1, arg2)
++	uint64_t value = 0;
++	int changed = 0;
++	int error = sysctl_io_number(req, &value, sizeof(value), &value, &changed);
++
++	if (error != 0 || !changed) {
++		return error;
++	}
++	touch_swipe_x0 = (uint32_t)(value & 0xffff);
++	touch_swipe_y0 = (uint32_t)(value >> 16 & 0xffff);
++	return 0;
++}
++
++static int
++touch_sys_swipe1 SYSCTL_HANDLER_ARGS
++{
++#pragma unused(oidp, arg1, arg2)
++	uint64_t value = 0;
++	int changed = 0;
++	int error = sysctl_io_number(req, &value, sizeof(value), &value, &changed);
++
++	if (error != 0 || !changed) {
++		return error;
++	}
++	touch_swipe_x1 = (uint32_t)(value & 0xffff);
++	touch_swipe_y1 = (uint32_t)(value >> 16 & 0xffff);
++	return 0;
++}
++
++static int
++touch_sys_swipe_ms SYSCTL_HANDLER_ARGS
++{
++#pragma unused(oidp, arg1, arg2)
++	int value = 0, changed = 0;
++	int error = sysctl_io_number(req, &value, sizeof(value), &value, &changed);
++
++	if (error != 0 || !changed) {
++		return error;
++	}
++	if (!touch_gesture_start(1, (uint32_t)value, touch_swipe_x0, touch_swipe_y0, touch_swipe_x1, touch_swipe_y1)) {
++		return EBUSY;
++	}
++	return 0;
++}
++
++SYSCTL_NODE(_hw, OID_AUTO, touch, CTLFLAG_RW | CTLFLAG_LOCKED, 0, "touches made by hand");
++SYSCTL_PROC(_hw_touch, OID_AUTO, tap, CTLTYPE_QUAD | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
++    touch_sys_tap, "Q", "write x | y << 16 (0..65535 each): one tap");
++SYSCTL_PROC(_hw_touch, OID_AUTO, swipe0, CTLTYPE_QUAD | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
++    touch_sys_swipe0, "Q", "x0 | y0 << 16: where the swipe begins");
++SYSCTL_PROC(_hw_touch, OID_AUTO, swipe1, CTLTYPE_QUAD | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
++    touch_sys_swipe1, "Q", "x1 | y1 << 16: where the swipe ends");
++SYSCTL_PROC(_hw_touch, OID_AUTO, swipe_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
++    touch_sys_swipe_ms, "I", "write ms: the swipe from swipe0 to swipe1 runs");
+--- a/kernel/bsd/dev/board/cputop.c
++++ b/kernel/bsd/dev/board/cputop.c
+@@ -330,14 +330,16 @@
+ 	}
+ }
+ 
+-extern void hakios_autotouch_start(void);      /* (12-10 prof2, board/input.c) */
+-void hakios_cputop_start(void);
+-void
+-hakios_cputop_start(void)
+-{
+-	thread_t thread;
++	extern void hakios_autotouch_start(void);      /* (12-10 prof2, board/input.c) */
++	extern void hakios_touch_remote_start(void);   /* (12-30) board/input.c: the loader's oem tap/swipe + hw.touch.* */
++	void hakios_cputop_start(void);
++	void
++	hakios_cputop_start(void)
++	{
++		thread_t thread;
+ 
+-	hakios_autotouch_start();
++		hakios_autotouch_start();
++		hakios_touch_remote_start();
+ 
+ 	(void)PE_parse_boot_argn("cputop", &cputop_seconds, sizeof(cputop_seconds));
+ 	(void)PE_parse_boot_argn("prof", prof_name, sizeof(prof_name));      /* (12-10 prof1) */

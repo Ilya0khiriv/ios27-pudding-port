@@ -1,57 +1,66 @@
-# 05 — the idle wedge: the event pump drained, the endpoints self-healed, the controller restarted
-#
-# What patch 01 could not cover: during IDLE (no commands in flight) usb_tx/usb_rx are never
-# called, so patch 01's abort path never runs. The 12-30 repro (idle ~4.5 min, display off, then
-# every command times out while the device stays enumerated and the phone stays alive) therefore
-# needs a health path of its own. Patched-code reasoning for why the loader core is alive:
-#   - the loop never WFEs: core0_doze=0 -> loader_doze=0 -> doze_start() returns 0 and prints
-#     "core 0: dozing off (core0_doze=0): it spins while the kernel runs" (othercore_start.c:77-94);
-#     the doze/WFE branch (:238) requires doze != 0. So usb_poll_command runs every ~2 ms pass.
-#   - the kernel heartbeat is a thread_call independent of the display -> no OTHER_CPU_HUNG ->
-#     no reset. And if the Haven watchdog turns out to be armed (T0 print), a STUCK core could
-#     not pet it and would have bitten within ~60 s: the phone did not reset, so the core loops.
-#   - patch 01's prints would not appear for an idle death (no transfer abandoned); absence of
-#     them in a captured log does not contradict patch 01.
-# Remaining wedge hypotheses this patch heals and tells apart (each prints its signature):
-#   H1 the vendor event queue stalls on an event kind usb_poll_command dropped (it returned early
-#      on anything but Transfer/StateChange; the enum has UsbDeviceEventOemEvent) -> now drained,
-#      unknown kinds logged once.
-#   H2 the gadget link is in a low-power state (host port suspend while the Mac idles) and the
-#      vendor stack never resumes it -> endpoints re-armed after 30 s of silence, full controller
-#      restart after 150 s (the Mac sees a re-enumeration and fastboot recovers).
-#   H3 the EP_OUT receive armed before the suspend was silently cancelled by it, and
-#      usb_rx_queued=1 blocked re-arming -> the health path aborts + re-arms regardless.
-#
-# Files: loader/src/usb.c (on top of patch 01), loader/src/commands.c (log the state values)
-
 --- a/loader/src/usb.c
 +++ b/loader/src/usb.c
-@@ -136,1 +136,2 @@ (after usb_rx_queued / usb_in_busy declarations from patch 01)
- static int usb_in_busy;         /* (12-30) an IN transfer may still be armed (an upload cut short): the next send cancels it */
-+static uint64_t usb_health_at;  /* (12-30) when the health path last acted or spoke */
+@@ -93,8 +93,8 @@
+ 		print("usb: start failed %x\n", s);
+ 		return 0;
+ 	}
+-	if (EFI_ERROR(USB->allocate_transfer_buffer(USB_CHUNK, (void **)&usb_rx_buf)) ||
+-	    EFI_ERROR(USB->allocate_transfer_buffer(USB_CHUNK, (void **)&usb_tx_buf))) {
++	if (usb_rx_buf == NULL && (EFI_ERROR(USB->allocate_transfer_buffer(USB_CHUNK, (void **)&usb_rx_buf)) ||
++	    EFI_ERROR(USB->allocate_transfer_buffer(USB_CHUNK, (void **)&usb_tx_buf)))) {
+ 		print("usb: no transfer buffers\n");
+ 		return 0;
+ 	}
+@@ -137,6 +137,21 @@
+ 		if (msg == UsbDeviceEventTransferNotification && data.transfer.endpoint_index == endpoint) {
+ 			return data.transfer.status == UsbDeviceTransferStatusCompleteOK ? (int64_t)data.transfer.bytes_completed : -1;
+ 		}
++		if (msg != UsbDeviceEventNoEvent && msg != UsbDeviceEventDeviceStateChange &&
++		    msg != UsbDeviceEventTransferNotification) {
++			/* (12-30) a kind of event that is neither a transfer nor a state (the protocol also
++			 * reports OEM events): counted, and the waiter gives the endpoint up rather than
++			 * spinning on what it can never answer -- the pump above keeps draining it meanwhile */
++			static uint32_t strange;
 +
-+/* (12-30) No host word for a while (a Mac that idled its USB port, or a controller that stalled):
-+ * re-arm the endpoints; after far too long, restart the device protocol itself (the host sees a
-+ * re-enumeration). Called from usb_poll_command(), so never in the middle of a command's own
-+ * streaming (the core is inside fb_command then, not here). host_last_cmd is othercore.c's. */
++			if (++strange == 1 || strange % 500 == 0) {
++				print("usb: waiting: event %u that is neither a transfer nor a state\n", (uint64_t)msg);
++			}
++			if (strange > 1000) {
++				(void)USB->abort_xfer(endpoint);
++				return -1;
++			}
++		}
+ 		if (READ_SYSREG(CNTVCT_EL0) - last_pet > freq) {
+ 			last_pet = READ_SYSREG(CNTVCT_EL0);
+ 			wdt_pet();
+--- a/loader/src/commands.c
++++ b/loader/src/commands.c
+@@ -370,6 +370,48 @@
+ }
+ 
+ /*
++ * (12-30) No host word for a while (a Mac that idled its USB port, or a controller whose event
++ * queue stalled): the endpoints are re-armed first; after far too long the device protocol itself
++ * is restarted, and the host sees a re-enumeration. Runs from usb_poll_command() only, so never in
++ * the middle of a command's own streaming. host_last_cmd is othercore.c's (fb_command writes it).
++ */
 +static void
 +usb_health(void)
 +{
-+	uint64_t now = READ_SYSREG(CNTVCT_EL0), quiet;
-+	uint64_t freq = READ_SYSREG(CNTFRQ_EL0);
++	uint64_t freq = READ_SYSREG(CNTFRQ_EL0), quiet = READ_SYSREG(CNTVCT_EL0) - host_last_cmd;
++	static uint64_t acted;
 +
 +	if (USB == NULL || !usb_connected) {
 +		return;
 +	}
-+	quiet = now - host_last_cmd;
 +	if (quiet < 30 * freq) {
 +		return;
 +	}
 +	if (quiet < 150 * freq) {
-+		if (usb_health_at != 0 && now - usb_health_at < 30 * freq) {
++		if (acted != 0 && READ_SYSREG(CNTVCT_EL0) - acted < 30 * freq) {
 +			return;
 +		}
-+		usb_health_at = now;
++		acted = READ_SYSREG(CNTVCT_EL0);
 +		(void)USB->abort_xfer(USB_EP_OUT);
 +		(void)USB->abort_xfer(USB_EP_IN);
 +		usb_rx_queued = 0;
@@ -59,116 +68,108 @@
 +		print("usb: no host word for %d s: both endpoints re-armed\n", (uint64_t)(quiet / freq));
 +		return;
 +	}
-+	if (usb_health_at != 0 && now - usb_health_at < 60 * freq) {
++	if (acted != 0 && READ_SYSREG(CNTVCT_EL0) - acted < 60 * freq) {
 +		return;
 +	}
-+	usb_health_at = now;
++	acted = READ_SYSREG(CNTVCT_EL0);
 +	print("usb: no host word for %d s: the device protocol is restarted\n", (uint64_t)(quiet / freq));
 +	(void)USB->stop();
-+	usb_started = 0;        /* (12-30, patch 01) usb_start() runs once again from the top */
++	usb_started = 0;        /* (12-30) usb_start() runs again from the top */
 +	if (!usb_start()) {
 +		print("usb: the restart failed: the channel stays down until the next boot\n");
 +	}
 +}
-
- static int64_t
- usb_rx(uint8_t *buf, uint64_t len)
-@@ (inside usb_poll_command, replace the single-event pump)
++
++/*
+  * A kernel is running on another core and this one watches it: see whether the host has said
+  * something meanwhile, without waiting for it to. This is how a run can be asked to end, and
+  * the screen and the log be had while it lasts.
+@@ -377,43 +419,59 @@
  static void
  usb_poll_command(void)
  {
 -	uint32_t msg = UsbDeviceEventNoEvent;
-+	uint32_t msg;
- 	uint64_t size = 0, n;
- 	usb_device_event_data data;
+-	uint64_t size = 0, n;
+-	usb_device_event_data data;
  	char cmd[128];
  
- 	if (USB == NULL || usb_left_to_kernel || usb_xnu_owned) {
- 		return;
+ 	if (USB == NULL) {
+ 		return;         /* this run was not started over USB */
  	}
+-	if (!usb_rx_queued && usb_connected && !EFI_ERROR(USB->send(USB_EP_OUT, 511, usb_rx_buf))) {
+-		usb_rx_queued = 1;
+-	}
+-	USB->handle_event(&msg, &size, &data);
+-	if (msg == UsbDeviceEventDeviceStateChange) {
+-		print("usb: state %u (was connected %d)\n", (uint64_t)data.device_state, usb_connected);
+-		usb_connected = (data.device_state == UsbDeviceStateConnected);
 +	usb_health();
-+	/* (12-30) drain what the controller has: one event a pass left a kind this loop did not know
-+	 * (the protocol also reports OEM events) stuck at the queue's head for good */
++	/* (12-30) what the controller has, drained: one event a pass left a kind this loop did not
++	 * know (the protocol also reports OEM events) stuck at the queue's head for good */
 +	for (unsigned pumped = 0; pumped < 8; pumped++) {
-+		msg = UsbDeviceEventNoEvent;
-+		size = 0;
++		uint32_t msg = UsbDeviceEventNoEvent;
++		uint64_t size = 0, n;
++		usb_device_event_data data;
++
++		if (!usb_rx_queued && usb_connected && !EFI_ERROR(USB->send(USB_EP_OUT, 511, usb_rx_buf))) {
++			usb_rx_queued = 1;
++		}
 +		USB->handle_event(&msg, &size, &data);
 +		if (msg == UsbDeviceEventNoEvent) {
 +			break;
 +		}
-+		usb_handle_one(msg, size, &data, cmd, sizeof(cmd));
-+	}
-+}
-+
-+static void
-+usb_handle_one(uint32_t msg, uint64_t size, usb_device_event_data *data, char *cmd, unsigned cmd_len)
-+{
-+	uint64_t n;
-+
- 	if (!usb_rx_queued && usb_connected && !EFI_ERROR(USB->send(USB_EP_OUT, 511, usb_rx_buf))) {
- 		usb_rx_queued = 1;
- 	}
--	USB->handle_event(&msg, &size, &data);
- 	if (msg == UsbDeviceEventDeviceStateChange) {
- 		print("usb: state %u (was connected %d)\n", (uint64_t)data->device_state, usb_connected);
- 		usb_connected = (data->device_state == UsbDeviceStateConnected);
- 		usb_rx_queued = 0;
- 		usb_in_busy = 0;
- 		return;
- 	}
- 	if (msg == UsbDeviceEventTransferNotification && data->transfer.endpoint_index == USB_EP_IN) {
- 		if (usb_in_busy) {
- 			usb_in_busy = 0;
- 			print("usb: the IN endpoint free again (status %u)\n", (uint64_t)data->transfer.status);
- 		}
- 		return;
- 	}
- 	if (msg != UsbDeviceEventTransferNotification || data->transfer.endpoint_index != USB_EP_OUT) {
-+		/* (12-30) what the controller says that is not a transfer or a state: said once (the
-+		 * pump above keeps draining it either way) */
-+		static unsigned unknown_said;
-+		if (unknown_said++ < 3) {
-+			print("usb: event %u of the controller (not a transfer, not a state)\n", (uint64_t)msg);
++		if (msg == UsbDeviceEventDeviceStateChange) {
++			print("usb: state %u (was connected %d)\n", (uint64_t)data.device_state, usb_connected);
++			usb_connected = (data.device_state == UsbDeviceStateConnected);
++			usb_rx_queued = 0;
++			usb_in_busy = 0;	/* (12-30) a bus reset or a replug leaves nothing armed */
++			continue;
 +		}
- 		return;
- 	}
- 	usb_rx_queued = 0;
++		if (msg == UsbDeviceEventTransferNotification && data.transfer.endpoint_index == USB_EP_IN) {
++			if (usb_in_busy) {
++				usb_in_busy = 0;
++				print("usb: the IN endpoint free again (status %u)\n", (uint64_t)data.transfer.status);
++			}
++			continue;
++		}
++		if (msg != UsbDeviceEventTransferNotification || data.transfer.endpoint_index != USB_EP_OUT) {
++			/* (12-30) what the controller says that is not a transfer or a state: said a few
++			 * times (the pump keeps draining it either way) */
++			static unsigned strange;
++
++			if (strange++ < 3) {
++				print("usb: event %u that is neither a transfer nor a state\n", (uint64_t)msg);
++			}
++			continue;
++		}
+ 		usb_rx_queued = 0;
+-		usb_in_busy = 0;	/* (12-30) a bus reset or a replug leaves nothing armed */
+-		return;
+-	}
+-	if (msg == UsbDeviceEventTransferNotification && data.transfer.endpoint_index == USB_EP_IN) {
+-		if (usb_in_busy) {
+-			usb_in_busy = 0;
+-			print("usb: the IN endpoint free again (status %u)\n", (uint64_t)data.transfer.status);
++		if (data.transfer.status != UsbDeviceTransferStatusCompleteOK || data.transfer.bytes_completed == 0) {
++			continue;
+ 		}
+-		return;
+-	}
+-	if (msg != UsbDeviceEventTransferNotification || data.transfer.endpoint_index != USB_EP_OUT) {
+-		return;
+-	}
+-	usb_rx_queued = 0;
 -	if (data.transfer.status != UsbDeviceTransferStatusCompleteOK || data.transfer.bytes_completed == 0) {
-+	if (data->transfer.status != UsbDeviceTransferStatusCompleteOK || data->transfer.bytes_completed == 0) {
- 		return;
+-		return;
++		n = data.transfer.bytes_completed < sizeof(cmd) - 1 ? data.transfer.bytes_completed : sizeof(cmd) - 1;
++		memcpy(cmd, usb_rx_buf, (size_t)n);
++		cmd[n] = 0;
++		fb_command(cmd);
  	}
 -	n = data.transfer.bytes_completed < sizeof(cmd) - 1 ? data.transfer.bytes_completed : sizeof(cmd) - 1;
 -	memcpy(cmd, usb_rx_buf, (size_t)n);
 -	cmd[n] = 0;
 -	fb_command(cmd);
-+	n = data->transfer.bytes_completed < cmd_len - 1 ? data->transfer.bytes_completed : cmd_len - 1;
-+	memcpy(cmd, usb_rx_buf, (size_t)n);
-+	cmd[n] = 0;
-+	fb_command(cmd);
  }
-
---- a/loader/src/usb.c (usb_wait's stuck-pump guard, on top of patch 01)
-@@ (inside usb_wait, after the state-change handling)
- 		if (msg != UsbDeviceEventTransferNotification || data.transfer.endpoint_index != endpoint) {
-+			/* (12-30) an event kind that is neither: counted, not dropped forever -- a thousand of
-+			 * the same means the pump sees nothing else, and the waiter gives the endpoint up */
-+			static uint32_t strange;
-+			if (++strange == 1) {
-+				print("usb: waiting: event %u that is neither a transfer nor a state\n", (uint64_t)msg);
-+			}
-+			if (strange > 1000) {
-+				strange = 0;
-+				(void)USB->abort_xfer(endpoint);
-+				return -1;
-+			}
- 			continue;
- 		}
-+
---- (and reset `strange` to 0 wherever a TransferNotification or StateChange is seen, so a healthy
-     pump never accumulates the count)
-
---- a/loader/src/commands.c
-+++ b/loader/src/commands.c
-@@ (inside usb_handle_one's DeviceStateChange print -- the raw state values are the evidence)
- 		print("usb: state %u (was connected %d)\n", ...);   /* keep from patch 01; the value
-		     is the evidence: a suspend/resume showing up here names itself */
+ 
+ static void
