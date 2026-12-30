@@ -325,3 +325,18 @@ and from our own experiments on the phone. Links to the sources are in `PORTING-
   boots + log shows "colour: ..." absent and "hakios: SpringBoard: display mode ..." lines → the colour path is the
   culprit; still freezes → neither grace nor colour → the rebuilt rootfs libs or the dd_map/fb_late kernel diff.
 - Log protocol: `fastboot oem log` THEN `fastboot get_staged` (get_staged returns the last staged copy).
+
+## Lock-screen freeze bisect results (2026-12-30 08:49)
+
+- Frozen at the lock screen (swipe dead, regulatory "!" screen): 4f6b695b (kernel c7204282 + new rootfs),
+  0aa36381 (old kernel 2388fe9f + new rootfs), eaae67af (c7204282 + grace backlight), c55a4312 (kernel 1ae9f67a,
+  colour OFF, bl_trace on, grace). Works: 614037f5 (old kernel + old rootfs).
+  => NOT the colour/PCC path (colour off still froze), NOT the idle timer (180 s grace still froze ~90 s in),
+     NOT the dd_map/fb_late kernel diff (old kernel + new rootfs froze). The common factor is the NEW ROOTFS
+     (userland rebuilt by inj26.sh + iconagent ICON_FIX 5 + backlight Auto-Lock + videodec + gallery-tiles-reset 1230a).
+- Diagnostic c55a4312 boot log (seen before the phone was rebooted): SpringBoard up (16 lines), "colour:" absent,
+  "hakios: SpringBoard: display mode 3 (AlwaysOnLive): panel lit", idle timer resets happening (telephony filter),
+  dd: per frame lines present (map 0-159 us, registers ~90 us, latch wait 3-6 ms), presenter waited 76-97 ms.
+- Next bisect image 0b170034 = kernel c7204282 + new rootfs with the backlight lib reverted to the old behaviour
+  ("idle timer +24h keep-awake active (Auto-Lock held off)", timeout hook installed, no grace timer): boots => the
+  Auto-Lock/display-mode lib is the culprit; freezes => another rebuilt lib / videodec / gallery reset in the rootfs.
