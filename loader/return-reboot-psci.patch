@@ -1,0 +1,134 @@
+diff --git a/arch/arm64/boot/src/return.c b/arch/arm64/boot/src/return.c
+index 8b31ce0..3e4d79b 100644
+--- a/arch/arm64/boot/src/return.c
++++ b/arch/arm64/boot/src/return.c
+@@ -1,16 +1,129 @@
+ /* Part of the loader (included by loader.c, not compiled alone): the reset, the way back from the kernel, the jump into it. */
+ /* ------------------------------------------------------------------------ */
+ 
++static int64_t psci_call(uint64_t function, uint64_t a1, uint64_t a2, uint64_t a3);     /* othercore_start.c */
++
+ static void
+ reboot(void)
+ {
+ 	hc_take_back("before the reset");
+ 	flush_log();
++	/* (12-30) PSCI SYSTEM_RESET through the firmware first: EL3 resets the SoC whatever XNU is doing; the UEFI runtime reset is the fallback */
++	(void)psci_call(0x84000009u, 0, 0, 0);
+ 	ST->rt->reset_system(0 /* EfiResetCold */, 0, 0, NULL);
+ 	for (;;) {
+ 	}
+ }
+ 
++/*
++ * (2026-12-29) Into the bootloader's fastboot, as Android's "reboot bootloader" does it: the restart reason it leaves
++ * for XBL in the PMK8850's SDAM -- SPMI slave 0, peripheral 0x71 (the phone's sdam@7100), register 0x48 (restart@48),
++ * bits 7:1 -- the value 0x02 << 1. Written through the PMIC arbiter's write channels (version 8; the phone's own
++ * device tree: core 0x0c400000, channel-map 0x0c403000, the first bus's owner table 0x0c42a000, channels 0x0c900000,
++ * 0x200 a channel; the same registers drivers/board/spmi.h names), then read back through the observer (0x0c4c0000).
++ * The owner table must say EE 0 (the system the kernel's spmi { } says it is) or the arbiter refuses the write.
++ */
++#define FASTBOOT_ARB_CORE       0x0c400000ULL
++#define FASTBOOT_ARB_MAP        0x0c403000ULL
++#define FASTBOOT_ARB_CNFG       0x0c42a000ULL
++#define FASTBOOT_ARB_OBSERVER   0x0c4c0000ULL
++#define FASTBOOT_ARB_CHANNELS   0x0c900000ULL
++#define FASTBOOT_ARB_STRIDE     0x200ULL        /* version 8: one write channel's registers */
++#define FASTBOOT_SDAM_PPID      0x071u          /* slave 0, peripheral 0x71: the SDAM */
++#define FASTBOOT_SDAM_RESTART   0x48u           /* its register: the restart reason, bits 7:1 */
++#define FASTBOOT_REASON_BOOTLOADER 0x02u        /* the reason: the bootloader (fastboot) */
++
++static int
++fastboot_mark_once(uint8_t reason)
++{
++	volatile uint32_t *core = (volatile uint32_t *)(uintptr_t)FASTBOOT_ARB_CORE;
++	uint32_t version = core[0], bus0 = core[1] & 0x1fff, n;
++	volatile uint32_t *ch, *obs;
++	uint64_t t0, limit = READ_SYSREG(CNTFRQ_EL0) / 50;      /* (12-30) 20 ms (was 2 ms) */
++	uint32_t status;
++
++	if (version < 0x80000000u || bus0 == 0 || bus0 > 0x2000) {
++		print("ios-hyper: fastboot: the arbiter says version %x, %d channels: not written\n",
++		    (uint64_t)version, (uint64_t)bus0);
++		return 0;
++	}
++	for (n = 0; n < bus0; n++) {
++		if ((*(volatile uint32_t *)(uintptr_t)(FASTBOOT_ARB_MAP + 4ULL * n) & 0x1fff) == FASTBOOT_SDAM_PPID) {
++			break;
++		}
++	}
++	if (n == bus0) {
++		print("ios-hyper: fastboot: no channel for the SDAM among %d\n", (uint64_t)bus0);
++		return 0;
++	}
++	print("ios-hyper: fastboot: the SDAM is channel %d, its owner %d\n", (uint64_t)n,
++	    (uint64_t)(*(volatile uint32_t *)(uintptr_t)(FASTBOOT_ARB_CNFG + 4ULL * n) & 7));
++
++	ch = (volatile uint32_t *)(uintptr_t)(FASTBOOT_ARB_CHANNELS + FASTBOOT_ARB_STRIDE * n);
++	ch[4] = (uint32_t)reason << 1;                          /* WDATA0 (+0x10): the bytes to write */
++	ch[0] = (uint32_t)FASTBOOT_SDAM_RESTART << 4;           /* +0x00: extended register write long, one byte */
++	t0 = READ_SYSREG(CNTVCT_EL0);
++	do {
++		status = ch[2];                                 /* +0x08 */
++	} while (!(status & 1) && READ_SYSREG(CNTVCT_EL0) - t0 < limit);
++	if (status != 1) {
++		print("ios-hyper: fastboot: the write says status %x\n", (uint64_t)status);
++		return 0;
++	}
++	obs = (volatile uint32_t *)(uintptr_t)(FASTBOOT_ARB_OBSERVER + 0x20ULL * n);
++	obs[0] = (1u << 27) | (uint32_t)FASTBOOT_SDAM_RESTART << 4;    /* extended register read long, one byte */
++	t0 = READ_SYSREG(CNTVCT_EL0);
++	do {
++		status = obs[2];
++	} while (!(status & 1) && READ_SYSREG(CNTVCT_EL0) - t0 < limit);
++	if (status != 1 || (obs[6] & 0xff) != (uint32_t)reason << 1) {
++		print("ios-hyper: fastboot: the read back says status %x, value %x\n", (uint64_t)status,
++		    (uint64_t)(obs[6] & 0xff));
++		return 0;
++	}
++	return 1;
++}
++
++/*
++ * (12-30) The SDAM write races the kernel's own SPMI traffic (buttons, battery, torch: "with two at once the arbiter drops
++ * one"): tried three times, 10 ms apart, before the reason is called not written.
++ */
++static int
++fastboot_mark(uint8_t reason)
++{
++	for (unsigned attempt = 0; attempt < 3; attempt++) {
++		if (fastboot_mark_once(reason)) {
++			return 1;
++		}
++		if (attempt < 2) {
++			uint64_t t0 = READ_SYSREG(CNTVCT_EL0);
++
++			print("ios-hyper: fastboot: the SDAM write %d of 3 did not land, again\n", (uint64_t)(attempt + 1));
++			while (READ_SYSREG(CNTVCT_EL0) - t0 < READ_SYSREG(CNTFRQ_EL0) / 100) {      /* 10 ms */
++			}
++		}
++	}
++	return 0;
++}
++
++/*
++ * (12-29) The restart reason back to none: XBL reads the SDAM's restart@48 at every start and keeps going into the
++ * bootloader's fastboot while it says 0x02 (it did not clear it after the owner's fastboot session). The menu clears it
++ * on its way in, so a start after a fastboot is an ordinary one.
++ */
++static void
++fastboot_clear_reason(void)
++{
++	print("ios-hyper: the restart reason cleared: %s\n", fastboot_mark(0) ? "yes" : "NOT cleared");
++}
++
++static void
++fastboot_reboot(void)
++{
++	print("ios-hyper: fastboot: %s\n", fastboot_mark(FASTBOOT_REASON_BOOTLOADER) ? "the restart reason is written" : "NOT written");
++	reboot();
++}
++
+ /*
+  * (2026-12-14) The kernel came back from a halt -- iOS's Shut Down: reason 3 of its return (XNU's loader_return_why) -- and
+  * the phone is switched off instead of restarted. If the firmware does not, the reset as before.

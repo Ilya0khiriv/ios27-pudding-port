@@ -1,11 +1,15 @@
 /* Part of the loader (included by loader.c, not compiled alone): the reset, the way back from the kernel, the jump into it. */
 /* ------------------------------------------------------------------------ */
 
+static int64_t psci_call(uint64_t function, uint64_t a1, uint64_t a2, uint64_t a3);     /* othercore_start.c */
+
 static void
 reboot(void)
 {
 	hc_take_back("before the reset");
 	flush_log();
+	/* (12-30) PSCI SYSTEM_RESET through the firmware first: EL3 resets the SoC whatever XNU is doing; the UEFI runtime reset is the fallback */
+	(void)psci_call(0x84000009u, 0, 0, 0);
 	ST->rt->reset_system(0 /* EfiResetCold */, 0, 0, NULL);
 	for (;;) {
 	}
@@ -30,12 +34,12 @@ reboot(void)
 #define FASTBOOT_REASON_BOOTLOADER 0x02u        /* the reason: the bootloader (fastboot) */
 
 static int
-fastboot_mark(uint8_t reason)
+fastboot_mark_once(uint8_t reason)
 {
 	volatile uint32_t *core = (volatile uint32_t *)(uintptr_t)FASTBOOT_ARB_CORE;
 	uint32_t version = core[0], bus0 = core[1] & 0x1fff, n;
 	volatile uint32_t *ch, *obs;
-	uint64_t t0, limit = READ_SYSREG(CNTFRQ_EL0) / 500;     /* 2 ms */
+	uint64_t t0, limit = READ_SYSREG(CNTFRQ_EL0) / 50;      /* (12-30) 20 ms (was 2 ms) */
 	uint32_t status;
 
 	if (version < 0x80000000u || bus0 == 0 || bus0 > 0x2000) {
@@ -78,6 +82,28 @@ fastboot_mark(uint8_t reason)
 		return 0;
 	}
 	return 1;
+}
+
+/*
+ * (12-30) The SDAM write races the kernel's own SPMI traffic (buttons, battery, torch: "with two at once the arbiter drops
+ * one"): tried three times, 10 ms apart, before the reason is called not written.
+ */
+static int
+fastboot_mark(uint8_t reason)
+{
+	for (unsigned attempt = 0; attempt < 3; attempt++) {
+		if (fastboot_mark_once(reason)) {
+			return 1;
+		}
+		if (attempt < 2) {
+			uint64_t t0 = READ_SYSREG(CNTVCT_EL0);
+
+			print("ios-hyper: fastboot: the SDAM write %d of 3 did not land, again\n", (uint64_t)(attempt + 1));
+			while (READ_SYSREG(CNTVCT_EL0) - t0 < READ_SYSREG(CNTFRQ_EL0) / 100) {      /* 10 ms */
+			}
+		}
+	}
+	return 0;
 }
 
 /*

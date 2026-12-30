@@ -340,3 +340,27 @@ and from our own experiments on the phone. Links to the sources are in `PORTING-
 - Next bisect image 0b170034 = kernel c7204282 + new rootfs with the backlight lib reverted to the old behaviour
   ("idle timer +24h keep-awake active (Auto-Lock held off)", timeout hook installed, no grace timer): boots => the
   Auto-Lock/display-mode lib is the culprit; freezes => another rebuilt lib / videodec / gallery reset in the rootfs.
+
+## "iOS refuses to reboot from PC commands" — arena.ai verdict + loader fix (2026-12-30 09:25)
+
+- Question: `oem fastboot`/`reboot` on the loader's `xnuloader` channel answer OKAY but the phone often does not
+  reboot (or comes back into iOS). Arena (Agent mode, /tmp/reboot_answer.txt, /tmp/arena_insights_reboot.md):
+  1. UEFI stays resident and valid after XNU boots (ExitBootServices is never called; per-core MMU; loader core polls,
+     no IRQs after 24 s; timers CNTVCT only) — reset_system from the loader core is not dead in principle.
+  2. #1 failure = SPMI arbiter contention on fastboot_mark: the kernel's PMIC arbiter driver (buttons, battery, torch,
+     bt, haptic, thermal) has constant traffic; its own comment: "with two at once the arbiter drops one". Early after
+     boot few users -> the SDAM write lands; once iOS is up it often does not (the 2 ms channel-status poll expires).
+  3. Reset choice: PSCI SYSTEM_RESET (0x84000009) via SMC is the clean path and verified on this phone
+     (pudding.dsc "PSCI reset works"); loader already has psci_call() (othercore_start.c, PLAT->psci_hvc conduit).
+  4. Loader-core fault (exception.c -> reset_system(0) + spin) or "log: NOT WRITTEN to logdump" (UFS transfer list
+     contention) are the other failure shapes; dead-man watchdog dormant (HOST_SILENCE_SECONDS=180, not armed).
+  5. USB channel stays alive only because the kernel USB is opt-in (usb=/usb_= args absent) — do not add them.
+- Loader patch (loader/return-reboot-psci.patch, loader/return.c): reboot() calls psci_call(0x84000009,0,0,0) first,
+  falls back to ST->rt->reset_system(0); fastboot_mark() retries 3x (10 ms apart) with a 20 ms channel poll instead of
+  2 ms; logs "the SDAM write N of 3 did not land, again". Built into boot_b 089cf624 (loader.efi + payload-menu.bin
+  rebuilt, strings verified), kernel c7204282, rootfs = current (old +24h backlight lib).
+- Still open: every build with the NEW rootfs (userland from hyper-90a5447, rebuilt by inj26.sh) freezes at the
+  regulatory lock screen within 1-15 min (4f6b695b, 0aa36381, eaae67af, c55a4312, 0b170034); 614037f5 (old kernel +
+  old rootfs, older userland tree) works. Colour off, idle-timer grace, and the old +24h backlight lib did not stop
+  it. Next: compare the old rootfs images in ios27/ (root26-darwin-24c69-m2v.apfs, ...-keepawake.apfs) with the new
+  root26-darwin-dsu.apfs via tools/apfs/apfs-tool census to find which dylibs changed.
