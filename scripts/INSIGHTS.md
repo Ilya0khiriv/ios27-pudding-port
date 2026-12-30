@@ -437,3 +437,28 @@ and from our own experiments on the phone. Links to the sources are in `PORTING-
 - Notes: the loader's print does not render %u ("usb: state u", "usb: event u") — cosmetic; `oem fastboot` from the
   xnuloader channel to bootloader fastboot worked in ~15 s (again); a `fastboot flash` interrupted mid-write (device
   vanished) left boot_b intact (phone booted the old build).
+
+## 557153f3 (hand-05 base + 06 touch + v2 health, wdt stripped) and the fb_late=1 GPU build 21913fad (2026-12-30 16:50)
+
+- 2b84c64f and 7923974b used arena's real-05 base (usb_health in usb.c + 08) and were both silent: usb_health never
+  acted, the channel never healed; 7923974b (wdt_arm armed) also hung on the Apple logo for >10 min ("stuck non
+  apple logo") and the channel never healed. Reverted to the hand-05 base (usb_health in usb.c, usb_started
+  file-scope, re-allocating rx buffers on restart) with commands.c from 06 (oem tap/swipe, oem stop/stop fastboot)
+  and the v2 health by hand (restart at 30 s host silence, retry every 30 s, usb_connected=1 + "usb: started
+  (connected)"; the 150 s tier removed), wdt_arm() still stripped by dualboot_step4a_pack_usb.sh sed.
+- boot_b 557153f3 (kernel 3209773c, Auto-Lock rootfs) on the phone: channel alive the whole session; `usb: started
+  (connected)` after each ~30 s silence restart, log fetched (1.3 MB); `oem tap` / `oem swipe` reply OKAY and the
+  kernel touch executor posts them (hw.touch.* sysctls exist); a tap woke the display (hw.backlight.power = 1
+  (write 3)). So: hand-05 + v2 health heals, real-05 does not (the difference is still unexplained — arena suspects
+  the usb_connected hole / the strange-event bail in usb_wait; 7923974b's loader log was never captured).
+- GPU stats from 557153f3 while active: `frames in 5006 ms (51 a second), 6631 us each in the driver, after
+  1460 us waiting for the GPU ... 206 swaps waited ...`; `dd: per frame: map 0-1 us, registers 63-68 us, the wait
+  for the latch 4884-6560 us; 257 frames`; `presenter waited 219 us`. The latch wait dominates; the serial chain
+  commit tail + GPU fence 3.74 ms + dd 0.55 ms + latch wait W 7.2-8.6 ms straddles the 8.33 ms frame period.
+- Lever built: fb_late=1 (swap given back one frame late at the end of show(N+1), swap queue 2; hyper
+  drivers/iokit/MiniIOMobileFramebuffer.cpp `static TUNABLE(uint32_t, gLate, "fb_late", 1)`), kernel
+  21913fad86df, packed boot_b 21913fad (sha256 1997829e...; loader = 557153f3 sources, same Auto-Lock rootfs).
+  NOT YET FLASHED (phone unplugged by the user 16:47, will be reconnected tonight). Risk: dd4 flicker from the
+  early return — watch for it; revert gLate to 0 if so.
+- sources/kernel-src.tar.gz refreshed from trial-ghtg5cjp (osfmk/arm64, bsd/dev/board, iokit Kernel fb driver with
+  fb_late=1, loader.c + src); the old tarball already contained osfmk/arm64/psci_smp.c (arena had asked for it).
