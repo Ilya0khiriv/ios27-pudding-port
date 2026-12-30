@@ -395,3 +395,10 @@ and from our own experiments on the phone. Links to the sources are in `PORTING-
   ICON_FIX 5, gallery reset, loader reboot fix). Boot log now: "hakios: SpringBoard: activation answered here, setup
   assistant refused, application snapshots ..." and the phone stays alive (6+ min, LTE registered, dd stats:
   map 0 us, registers 58 us, latch 4.2 ms).
+
+## Auto-Lock-live build 6905549b (2026-12-30 10:12)
+
+- With the 24C69 SpringBoard hooks restored (c9f2f377, stable), the backlight lib was put back to the source's
+  "idle timer left as iOS sets it (no boot grace): Auto-Lock is live" (components/brightness/inject_backlight.c),
+  rebuilt inj26 + rootfs + boot_b 6905549b (kernel c7204282, videodec, ICON_FIX 5, gallery reset, loader reboot fix).
+  This re-enables the screen timeout / Auto-Lock the user asked for; not yet flashed (phone on c9f2f377).
