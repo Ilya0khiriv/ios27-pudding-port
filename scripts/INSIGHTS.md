@@ -364,3 +364,15 @@ and from our own experiments on the phone. Links to the sources are in `PORTING-
   old rootfs, older userland tree) works. Colour off, idle-timer grace, and the old +24h backlight lib did not stop
   it. Next: compare the old rootfs images in ios27/ (root26-darwin-24c69-m2v.apfs, ...-keepawake.apfs) with the new
   root26-darwin-dsu.apfs via tools/apfs/apfs-tool census to find which dylibs changed.
+
+## Rootfs bisect: old vs new rootfs differ only in inject.conf + backlight + iconagent + videodec (2026-12-30 09:50)
+
+- tools/apfs/apfs-tool census of the old rootfs images in ios27/ (root26-darwin-24c69-m2v.apfs) vs the new
+  root26-darwin-dsu.apfs: identical userland except /etc/inject.conf (+1 line), libhakios-backlight.dylib
+  (53760 -> 53792), libhakios-iconagent.dylib (89408 -> 89504, ICON_FIX 5), libhakios-videodec.dylib (new, 2969200).
+  The old inject_backlight_keepawake.c source differs from hyper-90a5447's only by the +24h/grace block, and the
+  0b170034 build with that behaviour reverted still froze => backlight lib unlikely.
+- Next bisect build 575618cd = kernel c7204282 + rootfs with the videodec inject.conf line commented out (no
+  videodec injected into mediaplaybackd/videocodecd/mediaparserd/WebKit.GPU/WebContent/Photos/assetsd/
+  photoanalysisd/mediaanalysisd) + loader reboot fix. If it stays alive -> the videodec injection is the freeze
+  cause; if it still freezes -> ICON_FIX 5 (iconagent) or the rebuilt backlight lib.
