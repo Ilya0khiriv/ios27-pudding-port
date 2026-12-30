@@ -376,3 +376,22 @@ and from our own experiments on the phone. Links to the sources are in `PORTING-
   videodec injected into mediaplaybackd/videocodecd/mediaparserd/WebKit.GPU/WebContent/Photos/assetsd/
   photoanalysisd/mediaanalysisd) + loader reboot fix. If it stays alive -> the videodec injection is the freeze
   cause; if it still freezes -> ICON_FIX 5 (iconagent) or the rebuilt backlight lib.
+
+## ROOT CAUSE of the lock-screen freeze: inj26.sh had no 24C69 case -> libhakios-sb built without the 24C69 SpringBoard hooks (2026-12-30 10:00)
+
+- Every rebuilt-rootfs build froze at the regulatory lock screen (4f6b695b, 0aa36381, eaae67af, c55a4312, 0b170034,
+  575618cd) while 614037f5 (old rootfs) worked. Eliminated: colour/PCC (colour off), idle timer (180 s grace), old
+  +24h backlight behaviour, videodec injection (575618cd froze without it), the kernel diff (0aa36381 = old kernel +
+  new rootfs froze).
+- The old rootfs was built with ios27/inj26-24c69.sh which has a `24C69)` case with the 24C69 SpringBoard offsets
+  (SB_ACTIVATION=0x22a586c04 SB_SETUP=0x22a6f5bb4 SB_SNAPSHOT_FORMAT=0x2bb5dbd38 SB_LONG_PRESS=0x22ab885b0
+  SB_POSTER=0x22a39d5c8 SB_DEFS=(-DHAKIOS_IOS27)). hyper-90a5447/darwin/userland/inj26.sh has only 23G90/24B119/
+  24A437 and a `*)` default that prints "inj26.sh: no SpringBoard addresses for $BUILD: those hooks will be left
+  alone" -> rebuilding the userland with BUILD=24C69 produced libhakios-sb.dylib WITHOUT the SpringBoard hooks
+  (activation state, setup assistant, snapshot format, long press, poster switcher) -> the phone sat at the lock
+  screen not activated: the regulatory screen, swipe-up did nothing.
+- Fix: added the 24C69 line to hyper-90a5447/darwin/userland/inj26.sh (same offsets as ios27/inj26-24c69.sh),
+  rebuilt inj26 (no warning), rootfs, boot_b c9f2f377 (kernel c7204282, videodec restored, old +24h backlight lib,
+  ICON_FIX 5, gallery reset, loader reboot fix). Boot log now: "hakios: SpringBoard: activation answered here, setup
+  assistant refused, application snapshots ..." and the phone stays alive (6+ min, LTE registered, dd stats:
+  map 0 us, registers 58 us, latch 4.2 ms).
