@@ -1,8 +1,40 @@
 diff --git a/drivers/board/backlight.c b/drivers/board/backlight.c
-index 40703c6..f395045 100644
+index 40703c6..f3a7270 100644
 --- a/drivers/board/backlight.c
 +++ b/drivers/board/backlight.c
-@@ -713,11 +713,15 @@ static struct {
+@@ -74,6 +74,7 @@
+ #include "backlight_core.h"
+ #include "board.h"
+ #include "log.h"
++#include "colour_core.h"
+ 
+ #define say hakios_say
+ 
+@@ -108,6 +109,8 @@ static bool chosen;
+ /* (the display driver asks, from its own thread, while the drivers are started: the second to ask waits for the first's answer) */
+ static LCK_GRP_DECLARE(bl_lock_group, "backlight");
+ static LCK_MTX_DECLARE(bl_choose_lock, &bl_lock_group);
++/* (12-30) the display's registers written by one at a time: a frame (the presenter) or the colour (the window server) */
++static LCK_MTX_DECLARE(dd_lock, &bl_lock_group);
+ 
+ static void
+ bl_choose(void)
+@@ -701,6 +704,14 @@ extern uint64_t kvtophys(vm_offset_t va);
+ #define DD_CTL0                 0x1f000u
+ #define DD_PANEL_W              1200u
+ #define DD_PANEL_H              2608u
++/* (2026-12-30, ios-hyper main 2026-12-19) Night Shift and True Tone: iOS's colour matrix in the mixers' PCC (DSPP 0 and 1) */
++#define DD_DSPP(n)              (0x105000u + 0x8000u * (n))
++#define DD_PCC                  0x1700u         /* in the DSPP: 0 = off, 1 = on; the nine numbers: below */
++/* column by column: what red gives to red, green and blue, then green, then blue (Qualcomm's own driver: +0x10, +0x1c, +0x28) */
++#define DD_PCC_FROM_TO(in, out) (0x10u + 12 * (in) + 4 * (out))
++#define DD_CTL_DSPP_FLUSH(n)    (0x13cu + 4 * (n))
++#define DD_DSPP_PCC             (1u << 4)
++#define DD_FLUSH_DSPP           (1u << 29)      /* CTL_FLUSH: what CTL_DSPP_n_FLUSH names, too */
+ /* entry bits: AttrIndx 0 (MAIR0 attribute 0, normal uncached), AP 01 read/write, inner shareable, access flag */
+ #define DD_ATTR                 (1ull << 6 | 3ull << 8 | 1ull << 10)
+ 
+@@ -713,11 +724,15 @@ static struct {
  	struct {
  		const void *key;                /* the frame's first byte in the kernel */
  		uint32_t bytes;
@@ -18,7 +50,7 @@ index 40703c6..f395045 100644
  } dd;
  
  static volatile uint64_t *
-@@ -849,7 +853,7 @@ dd_setup(void)
+@@ -849,7 +864,7 @@ dd_setup(void)
  
  /* the frame's pages into a slot (the one it had, or the oldest); its IOVA, 0 if it cannot be */
  static uint64_t
@@ -27,7 +59,7 @@ index 40703c6..f395045 100644
  {
  	uint64_t now = mach_absolute_time(), iova;
  	unsigned s = DD_SLOTS, oldest = 0;
-@@ -872,9 +876,14 @@ dd_map(const void *pixels, uint32_t bytes)
+@@ -872,9 +887,14 @@ dd_map(const void *pixels, uint32_t bytes)
  		s = oldest;
  		dd.slot[s].key = pixels;
  		dd.slot[s].bytes = bytes;
@@ -42,7 +74,7 @@ index 40703c6..f395045 100644
  	/* every page looked up again each time: memory freed and given to a new frame at the same address has other pages */
  	for (uint32_t p = 0; p < pages; p++) {
  		uint64_t pa = kvtophys((vm_offset_t)(first + ((uintptr_t)p << 12)));
-@@ -893,6 +902,7 @@ dd_map(const void *pixels, uint32_t bytes)
+@@ -893,6 +913,7 @@ dd_map(const void *pixels, uint32_t bytes)
  		dd_clean((const void *)dd_table(2 + s * DD_SLOT_TABLES), DD_SLOT_TABLES * 0x1000);
  		dd_tlb_flush();
  	}
@@ -50,16 +82,27 @@ index 40703c6..f395045 100644
  	iova = DD_IOVA_BASE + (uint64_t)s * DD_SLOT_BYTES + ((uintptr_t)pixels & 0xfff);
  	return iova;
  }
-@@ -953,7 +963,7 @@ hakios_dd_seam_key(void)
+@@ -903,7 +924,7 @@ dd_flush_wait(void)
+ {
+ 	vm_offset_t ctl = dd.mdp + DD_CTL0;
+ 
+-	wr(ctl + 0x18, 1u << 0 | 1u << 1 | 1u << 17);
++	wr(ctl + 0x18, 1u << 0 | 1u << 1 | 1u << 17 | (rd(ctl + 0x18) & DD_FLUSH_DSPP));     /* (a colour the hardware has not taken yet stays asked for) */
+ 	for (int us = 0; us < 25000; us += 100) {
+ 		if ((rd(ctl + 0x18) & 3) == 0) {
+ 			dd.latched++;
+@@ -952,8 +973,8 @@ hakios_dd_seam_key(void)
+  * A frame of WIDTH x HEIGHT 32-bit pixels (BGRA, rows STRIDE bytes apart) on the whole panel, scaled by the display.
   * True once the display reads it; false = nothing changed (copy it, as before).
   */
- bool
+-bool
 -hakios_dd_show(const void *pixels, uint32_t width, uint32_t height, uint32_t stride)
-+hakios_dd_show(const void *pixels, uint32_t width, uint32_t height, uint32_t stride, uint32_t generation)
++static bool
++dd_show_frame(const void *pixels, uint32_t width, uint32_t height, uint32_t stride, uint32_t generation)
  {
  	static uint32_t on = ~0u;
  	uint64_t iova;
-@@ -1001,9 +1011,14 @@ hakios_dd_show(const void *pixels, uint32_t width, uint32_t height, uint32_t str
+@@ -1001,9 +1022,14 @@ hakios_dd_show(const void *pixels, uint32_t width, uint32_t height, uint32_t str
  	if (!dd.ready && !dd_setup()) {
  		return false;
  	}
@@ -75,7 +118,7 @@ index 40703c6..f395045 100644
  #define DD_SEAM_MORE 2u
  	for (unsigned p = 0; p < 2; p++) {
  		vm_offset_t vig = dd.mdp + (p ? DD_VIG1 : DD_VIG0), rec = vig + DD_REC, sc = vig + DD_SCALER;
-@@ -1061,11 +1076,16 @@ hakios_dd_show(const void *pixels, uint32_t width, uint32_t height, uint32_t str
+@@ -1061,11 +1087,16 @@ hakios_dd_show(const void *pixels, uint32_t width, uint32_t height, uint32_t str
  		wr(sc + 0x04, 1u | 3u << 16 | 1u << 31 | 1u << 14 | 1u << 10 | 1u << 29);
  	}
  	__asm__ volatile ("dsb sy" ::: "memory");
@@ -92,10 +135,21 @@ index 40703c6..f395045 100644
  	dd.shown++;
  	if (!dd.showing || (dd.shown & 1023) == 1) {
  		say("dd: showing %ux%u (%u bytes a row) at IOVA %#llx; %u frames: %u taken, %u needed a start, %u not taken, %u slot "
-@@ -1076,6 +1096,24 @@ hakios_dd_show(const void *pixels, uint32_t width, uint32_t height, uint32_t str
+@@ -1076,6 +1107,125 @@ hakios_dd_show(const void *pixels, uint32_t width, uint32_t height, uint32_t str
  	return true;
  }
  
++bool
++hakios_dd_show(const void *pixels, uint32_t width, uint32_t height, uint32_t stride, uint32_t generation)
++{
++	bool shown;
++
++	lck_mtx_lock(&dd_lock);
++	shown = dd_show_frame(pixels, width, height, stride, generation);
++	lck_mtx_unlock(&dd_lock);
++	return shown;
++}
++
 +/* (12-30) where each frame's time went, since the last call: the pages into a slot, the registers, the wait for the latch */
 +void
 +hakios_dd_stats(void)
@@ -114,14 +168,112 @@ index 40703c6..f395045 100644
 +	dd.timed = 0;
 +}
 +
++
++/*
++ * ---- Night Shift and True Tone (ios-hyper main, 2026-12-19) ------------------------------------------------------------
++ * iOS gives the display a colour matrix (MiniIOMobileFramebuffer.cpp, selector 55). The display multiplies every pixel by it
++ * on its way to the panel, after the two mixers: the PCC of DSPP 0 and 1 (Linux dpu_13_0_kaanapali.h, dpu_hw_dspp.c,
++ * dpu_hw_ctl.c), so it costs the processors and the GPU nothing, and screenshots do not have it. The numbers are
++ * board/colour_core.h's. Nothing is written until iOS asks for a colour that changes something.
++ *
++ * display_colour=0: iOS's colour matrix is not shown (Night Shift and True Tone change nothing).
++ */
++bool
++hakios_display_colour(const int64_t matrix[9])
++{
++        static uint32_t on = ~0u;
++        static bool shown, stuck;
++        static uint32_t set[9], asked, changed;
++        static uint64_t last;
++        static vm_offset_t mdp;
++        uint32_t pcc[9];
++        bool neutral;
++
++        lck_mtx_lock(&dd_lock);
++        if (on == ~0u) {
++                on = 1;
++                (void)PE_parse_boot_argn("display_colour", &on, sizeof(on));
++                if (profile.board == NULL || (strcmp(profile.board, "popsicle") != 0 && strcmp(profile.board, "pudding") != 0)) {
++                        on = 0;
++                }
++        }
++        asked++;
++        if (!colour_matrix(matrix, pcc, &neutral)) {
++                if (asked <= 8) {
++                        say("colour: not a matrix for this display:");
++                        for (unsigned i = 0; i < 9; i++) {
++                                say(" %llx", (unsigned long long)matrix[i]);
++                        }
++                        say("\n");
++                }
++                goto no;
++        }
++        if (!on || stuck || (neutral && !shown)) {
++                goto no;
++        }
++        if (neutral == !shown && (neutral || memcmp(pcc, set, sizeof(set)) == 0)) {
++                lck_mtx_unlock(&dd_lock);
++                return true;
++        }
++        if (!dsi_reachable(true) || (mdp == 0 && (mdp = ml_io_map(POPSICLE_MDP, POPSICLE_MDP_SIZE)) == 0)) {
++                goto no;
++        }
++        /* (the one before never taken, a tenth of a second and more after it: no more of them this run) */
++        if (changed != 0 && (rd(mdp + DD_CTL0 + 0x18) & DD_FLUSH_DSPP) != 0 && now_us() - last > 100000) {
++                stuck = true;
++                say("colour: the display did not take change %u (flush %#x): left alone from here on\n", changed,
++                    rd(mdp + DD_CTL0 + 0x18));
++                goto no;
++        }
++        if (changed == 0) {
++                say("colour: the mixers' colour blocks as they were: %#x and %#x (0: off), first numbers %#x and %#x\n",
++                    rd(mdp + DD_DSPP(0) + DD_PCC), rd(mdp + DD_DSPP(1) + DD_PCC), rd(mdp + DD_DSPP(0) + DD_PCC + 0x10),
++                    rd(mdp + DD_DSPP(1) + DD_PCC + 0x10));
++        }
++        for (unsigned half = 0; half < 2; half++) {
++                vm_offset_t block = mdp + DD_DSPP(half) + DD_PCC;
++
++                for (unsigned i = 0; i < 9 && !neutral; i++) {
++                        wr(block + DD_PCC_FROM_TO(i % 3, i / 3), pcc[i]);
++                }
++                wr(block, neutral ? 0 : 1);
++        }
++        __asm__ volatile ("dsb sy" ::: "memory");
++        /* taken at the start of the next frame the display sends the panel (it sends them by itself), not waited for */
++        wr(mdp + DD_CTL0 + DD_CTL_DSPP_FLUSH(0), DD_DSPP_PCC);
++        wr(mdp + DD_CTL0 + DD_CTL_DSPP_FLUSH(1), DD_DSPP_PCC);
++        wr(mdp + DD_CTL0 + 0x18, DD_FLUSH_DSPP | 1u << 17);
++        last = now_us();
++        shown = !neutral;
++        memcpy(set, pcc, sizeof(set));
++        changed++;
++        if (changed <= 4 || (changed & 63) == 0 || neutral) {
++                say("colour: change %u (asked %u times): %s; of 32768: red %u %u %u, green %u %u %u, blue %u %u %u\n", changed, asked,
++                    neutral ? "off" : "on", pcc[0], pcc[1], pcc[2], pcc[3], pcc[4], pcc[5], pcc[6], pcc[7], pcc[8]);
++        }
++        lck_mtx_unlock(&dd_lock);
++        return true;
++no:
++        lck_mtx_unlock(&dd_lock);
++        return false;
++}
++
  /* the pipes back on UEFI's framebuffer, as it left them (the display driver draws into it again) */
  void
  hakios_dd_off(void)
 diff --git a/drivers/iokit/MiniIOMobileFramebuffer.cpp b/drivers/iokit/MiniIOMobileFramebuffer.cpp
-index 8b37620..6b0efe2 100644
+index 8b37620..f79eecb 100644
 --- a/drivers/iokit/MiniIOMobileFramebuffer.cpp
 +++ b/drivers/iokit/MiniIOMobileFramebuffer.cpp
-@@ -188,8 +188,11 @@ static TUNABLE(uint32_t, gDoubleBuffer, "fb_double", 0);
+@@ -63,6 +63,7 @@ enum {
+ 	kFBMethodGetDotPitch            = 28,
+ 	kFBMethodGetDisplayArea         = 29,
+ 	kFBMethodSwapCancel             = 52,
++	kFBMethodSetMatrix              = 55,
+ 	kFBMethodGetColorRemapMode      = 57,
+ 	kFBMethodNotifications          = 72,
+ 	kFBMethodChangeFrameInfo        = 73,
+@@ -188,8 +189,12 @@ static TUNABLE(uint32_t, gDoubleBuffer, "fb_double", 0);
  static TUNABLE(uint32_t, gThreads, "fb_threads", 4);
  /* Boot-arg fb_direct=1 (popsicle, 2026-12-07): the display reads whole-display frames itself, no copy (see show()). */
  static TUNABLE(uint32_t, gDirect, "fb_direct", 1);      /* (default since kernel.dd2-1207, owner OK'd 12-07) */
@@ -131,10 +283,11 @@ index 8b37620..6b0efe2 100644
 +extern "C" bool hakios_dd_show(const void * pixels, uint32_t width, uint32_t height, uint32_t stride, uint32_t generation);
  extern "C" void hakios_dd_off(void);
 +extern "C" void hakios_dd_stats(void);
++extern "C" bool hakios_display_colour(const int64_t matrix[9]);
  /*
   * Boot-arg fb_neon=0: a pixel at a time, as before (popsicle, 2026-11-25). fb_one=0: with fb_double=1, the copy to the panel's
   * memory after the whole frame is drawn, as before; by default, when one layer covers the panel and no readout is waited
-@@ -270,6 +273,8 @@ bindDrawer(unsigned index, const char * who)
+@@ -270,6 +275,8 @@ bindDrawer(unsigned index, const char * who)
  }
  #define SWAP_QUEUE              2                       /* frames that may wait for the panel at most (fb_queue) */
  static TUNABLE(uint32_t, gQueue, "fb_queue", 2);
@@ -143,7 +296,7 @@ index 8b37620..6b0efe2 100644
  static inline unsigned
  swapQueue(void)
  {
-@@ -279,6 +284,9 @@ swapQueue(void)
+@@ -279,6 +286,9 @@ swapQueue(void)
  	 * after it -- a second of flicker at every animation (dd3, opening apps, the lock screen). Copied, that surface had been
  	 * read long before. With one waiting, the surface it draws into next was replaced on the panel before its swap was given.
  	 */
@@ -153,7 +306,7 @@ index 8b37620..6b0efe2 100644
  	if (gDirect) {
  		return 1;
  	}
-@@ -520,6 +528,11 @@ public:
+@@ -520,6 +530,11 @@ public:
  	uint8_t         fSwap[SWAP_QUEUE][SWAP_SIZE];   /* the swaps on their way to the panel (fb_queue), from fSwapFirst on */
  	MiniIOSurface * fSwapSurfaces[SWAP_QUEUE][SWAP_LAYERS]; /* ... their surfaces, held from SwapEnd on: their maker may let go of them */
  	unsigned        fSwapFirst, fSwapsWaiting;
@@ -165,7 +318,7 @@ index 8b37620..6b0efe2 100644
  	struct {
  		MiniIOSurface * surface;                /* held; NULL: the layer is empty */
  		uint32_t        sid, enabled;
-@@ -558,6 +571,7 @@ public:
+@@ -558,6 +573,7 @@ public:
  	/* how the display is doing: frames and time spent drawing them here since fStatSince */
  	uint32_t        fStatFrames;
  	uint64_t        fStatSince, fStatDrawing;
@@ -173,7 +326,7 @@ index 8b37620..6b0efe2 100644
  	/* ... and how evenly: the time from each frame to the next, counted by the millisecond (the last count: longer) */
  	uint64_t        fLastFrame;
  	uint32_t        fFrameTimes[FRAME_TIMES + 1], fFramePauses, fFrameLongest;
-@@ -602,6 +616,7 @@ public:
+@@ -602,6 +618,7 @@ public:
  	MiniIOSurface * defaultSurface(void);
  	void present(const uint8_t * swap);
  	void show(const uint8_t * swap, MiniIOSurface ** surfaces);
@@ -181,7 +334,7 @@ index 8b37620..6b0efe2 100644
  	void presenter(void);
  	static void presenterMain(void * self, wait_result_t result);
  	void reportFrameTimes(void);
-@@ -2399,7 +2414,7 @@ IOMobileFramebuffer::present(const uint8_t * swap)
+@@ -2399,7 +2416,7 @@ IOMobileFramebuffer::present(const uint8_t * swap)
  			return;
  		}
  	}
@@ -190,7 +343,7 @@ index 8b37620..6b0efe2 100644
  
  	memcpy(fSwap[slot], swap, SWAP_SIZE);
  	for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
-@@ -2417,6 +2432,7 @@ IOMobileFramebuffer::present(const uint8_t * swap)
+@@ -2417,6 +2434,7 @@ IOMobileFramebuffer::present(const uint8_t * swap)
  		fSwapSurfaces[slot][layer] = sid != 0 ? MiniIOSurfaceCopy(sid) : NULL;
  	}
  	fSwapsWaiting++;
@@ -198,7 +351,7 @@ index 8b37620..6b0efe2 100644
  	IOLockWakeup(fSwapLock, fSwap, true);
  	IOLockUnlock(fSwapLock);
  	/* (out of the lock: the last hold frees the surface) */
-@@ -2425,6 +2441,31 @@ IOMobileFramebuffer::present(const uint8_t * swap)
+@@ -2425,6 +2443,31 @@ IOMobileFramebuffer::present(const uint8_t * swap)
  	}
  }
  
@@ -230,7 +383,7 @@ index 8b37620..6b0efe2 100644
  void
  IOMobileFramebuffer::presenterMain(void * self, wait_result_t result __unused)
  {
-@@ -2439,12 +2480,18 @@ IOMobileFramebuffer::presenter(void)
+@@ -2439,12 +2482,18 @@ IOMobileFramebuffer::presenter(void)
  	bool bound = false;
  
  	for (;;) {
@@ -252,7 +405,7 @@ index 8b37620..6b0efe2 100644
  		IOLockUnlock(fSwapLock);
  		if (!bound) {
  			bound = true;           /* (at the first frame: every core is up by then) */
-@@ -2516,12 +2563,8 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+@@ -2516,12 +2565,8 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
  			}
  			fStatWaiting += mach_absolute_time() - began;
  			/* nothing of it is read: only its queue slot is given back (the presenter drops its surfaces) */
@@ -266,7 +419,7 @@ index 8b37620..6b0efe2 100644
  			return;
  		}
  	}
-@@ -2639,7 +2682,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+@@ -2639,7 +2684,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
  					}
  					__asm__ volatile ("dsb sy" ::: "memory");
  				}
@@ -275,7 +428,7 @@ index 8b37620..6b0efe2 100644
  				if (direct) {
  					mirrorOffer(held);      /* (12-09) the rear mirror */
  				}
-@@ -2780,7 +2823,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+@@ -2780,7 +2825,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
  		if (s == NULL) {
  			continue;
  		}
@@ -284,7 +437,7 @@ index 8b37620..6b0efe2 100644
  			/*
  			 * (popsicle 2026-12-07, direct display step 1) Whether the display could fetch this surface itself: its pixels'
  			 * physical address, row pitch, and in how many physically contiguous runs its bytes lie (the display's source pipe
-@@ -2900,11 +2943,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+@@ -2900,11 +2945,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
  	 * Only now is the frame in the panel's memory: the swap after it may be handed over. Given back any
  	 * earlier, the window server would draw a frame more ahead of the panel than fb_queue says.
  	 */
@@ -297,7 +450,7 @@ index 8b37620..6b0efe2 100644
  	drawn = mach_absolute_time();
  	fStatCopying += drawn - composed;
  	if (recorded != NULL) {
-@@ -2947,6 +2986,10 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+@@ -2947,6 +2988,10 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
  		IOLog("MiniIOMobileFramebuffer: %u swaps came before the GPU work of their surface, %u of them shown without it; "
  		    "%u read by the display itself (fb_direct)\n", fStatStale, fStatStaleShown, fStatDirect);
  		fStatDirect = 0;
@@ -308,6 +461,23 @@ index 8b37620..6b0efe2 100644
  		{
  			/*
  			 * (popsicle, 2026-11-25) is it slow for want of a clock, or of a turn on its core? 20000 dependent additions, one a
+@@ -3402,6 +3447,16 @@ IOMobileFramebufferUserClient::method(uint32_t selector, IOExternalMethodArgumen
+ 	case kFBMethodChangeFrameInfo:
+ 		return kIOReturnSuccess;
+ 
++	case kFBMethodSetMatrix:                        /* in: 9; the nine numbers (Night Shift, True Tone: board/colour_core.h) */
++		if (args->scalarInputCount >= 1 && in[0] == 9 && args->structureInput != NULL &&
++		    args->structureInputSize == 9 * sizeof(int64_t)) {
++			int64_t matrix[9];
++
++			memcpy(matrix, args->structureInput, sizeof(matrix));
++			(void) hakios_display_colour(matrix);
++		}
++		return kIOReturnSuccess;
++
+ 	case kFBMethodNotifications:                    /* in: callback (0 = off), its argument, type, 0 */
+ 		if (args->scalarInputCount < 3 || in[2] >= kFBNotifyTypes) {
+ 			return kIOReturnBadArgument;
 diff --git a/drivers/iokit/MiniIOSurface.cpp b/drivers/iokit/MiniIOSurface.cpp
 index 77128d7..2319c78 100644
 --- a/drivers/iokit/MiniIOSurface.cpp
@@ -340,3 +510,105 @@ index eae28f3..7b31144 100644
  	uint32_t                        drawn;          /* the GPU's last submission that names the pixels (0: none; BoardGPU.cpp) */
  	uint32_t                        cpuSynced;      /* ... the one a lock last waited for, its rows out of the cache (surfaceSyncWithGPU) */
  	/*
+diff --git a/drivers/board/colour_core.h b/drivers/board/colour_core.h
+new file mode 100644
+index 0000000..2af18d3
+--- /dev/null
++++ b/drivers/board/colour_core.h
+@@ -0,0 +1,96 @@
++/*
++ * The arithmetic of the display's colour matrix (board/backlight.c hakios_display_colour()), apart from any hardware.
++ * Integers only, nothing of the kernel's: workbench/colour_test.c compiles the same file.
++ *
++ * iOS gives the display a 3x3 matrix for Night Shift and True Tone (IOMobileFramebufferSetMatrix): row by row, out = m * in,
++ * signed 64-bit numbers with 32 fraction bits, for LINEAR light. The mixers' colour block (PCC) multiplies the pixels as they
++ * are, gamma-encoded, so the same numbers there would be far too strong: half the light is 0.73 of an encoded value, not 0.5.
++ * Here each row is made anew for encoded values: white comes out exactly where iOS wants it (its linear gain, encoded), and
++ * the shares of red, green and blue within the row are kept.
++ */
++#ifndef _HAKIOS_COLOUR_CORE_H
++#define _HAKIOS_COLOUR_CORE_H
++
++#include <stdint.h>
++#include <stdbool.h>
++
++#define COLOUR_ONE              (1ll << 32)     /* 1.0 as iOS gives it */
++#define COLOUR_PCC_ONE          (1u << 15)      /* 1.0 in the hardware's registers */
++
++static inline uint64_t
++colour_mul_q30(uint64_t a, uint64_t b)
++{
++	return (a * b) >> 30;
++}
++
++/* a linear gain (1/32 to 1, 30 fraction bits: below it the powers run out of bits) as a gain of encoded values, 15 fraction bits: x ^ (1 / 2.2), the y with y^11 = x^5 */
++static inline uint32_t
++colour_encode(uint32_t x)
++{
++	uint64_t x2 = colour_mul_q30(x, x), want = colour_mul_q30(colour_mul_q30(x2, x2), x);
++	uint32_t low = 0, high = COLOUR_PCC_ONE;
++
++	while (low < high) {
++		uint32_t mid = (low + high + 1) / 2;
++		uint64_t y = (uint64_t)mid << 15, y2 = colour_mul_q30(y, y), y4 = colour_mul_q30(y2, y2);
++
++		if (colour_mul_q30(colour_mul_q30(colour_mul_q30(y4, y4), y2), y) <= want) {
++			low = mid;
++		} else {
++			high = mid - 1;
++		}
++	}
++	return low;
++}
++
++/*
++ * The registers' nine numbers for iOS's nine; *neutral: they change nothing. False (and nothing said) for a matrix that cannot
++ * be one of these: a number beyond +-4, or a colour whose white would be darker than 1/32 of itself or twice as bright. A gain
++ * a little over 1 is taken as 1 (a pixel cannot be brighter than the panel's white). Numbers below 0 are left out of the row:
++ * they are small where they occur, and white is right without them.
++ */
++static inline bool
++colour_matrix(const int64_t in[9], uint32_t out[9], bool *neutral)
++{
++	uint32_t made[9];
++
++	*neutral = true;
++	for (unsigned row = 0; row < 3; row++) {
++		int64_t white = 0, positive = 0;
++		uint32_t gain, left;
++
++		for (unsigned i = 0; i < 3; i++) {
++			int64_t v = in[3 * row + i];
++
++			if (v > 4 * COLOUR_ONE || v < -4 * COLOUR_ONE) {
++				return false;
++			}
++			white += v;
++			positive += v > 0 ? v : 0;
++		}
++		if (white < COLOUR_ONE / 32 || white > 2 * COLOUR_ONE) {
++			return false;
++		}
++		gain = colour_encode((uint32_t)((white > COLOUR_ONE ? COLOUR_ONE : white) >> 2));
++		left = gain;
++		for (unsigned i = 0; i < 3; i++) {
++			int64_t v = in[3 * row + i];
++
++			made[3 * row + i] = v > 0 && i != row ? (uint32_t)(((uint64_t)v >> 8) * gain / ((uint64_t)positive >> 8)) : 0;
++			left -= made[3 * row + i];
++		}
++		made[3 * row + row] = left;             /* (the row's own colour takes the rounding: the sum is the gain) */
++		for (unsigned i = 0; i < 3; i++) {
++			uint32_t want = i == row ? COLOUR_PCC_ONE : 0, is = made[3 * row + i];
++
++			/* (within 1/1024: nobody sees it) */
++			*neutral = *neutral && (is > want ? is - want : want - is) <= COLOUR_PCC_ONE / 1024;
++		}
++	}
++	for (unsigned i = 0; i < 9; i++) {
++		out[i] = made[i];
++	}
++	return true;
++}
++
++#endif /* _HAKIOS_COLOUR_CORE_H */

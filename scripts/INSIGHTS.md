@@ -271,3 +271,23 @@ and from our own experiments on the phone. Links to the sources are in `PORTING-
 - Night Shift: NOT implemented in this port — no colour-temperature/gamma hook anywhere in the tree (CoreBrightness's
   blue-light client has no driver to talk to; the panel is driven by the MDP direct path). Would need a hook on
   CoreBrightness's blue-light strength + a warm colour transform (MDP colour LUT/DSP block or a compositor shader).
+
+## Night Shift / True Tone: selector 55 kFBMethodSetMatrix + DPU PCC colour block (2026-12-30 05:25, arena.ai Agent mode)
+
+- The log's own smoking gun: `MiniIOMobileFramebuffer: selector 55 not implemented (scalars 1 in [0x9 0x0 0x0], 0 out;
+  structure 72 in, 0 out)` (xnu-log-latest2.txt:1662) — iOS (backboardd, CoreBrightness / CBBlueLightClient) already
+  sends the Night Shift / True Tone 3x3 colour matrix as selector 55 (kFBMethodSetMatrix, 9 x int64 linear-light
+  Q1.31); the port's user client had no handler, so it was dropped.
+- Upstream ios-hyper / pandora-ios main (2026-12-19, "Night Shift works / True Tone works") implements it:
+  - MiniIOMobileFramebuffer.cpp: `kFBMethodSetMatrix = 55` in the enum + the case (scalars[0] == 9, structureInput
+    9*sizeof(int64_t) -> hakios_display_colour(matrix)).
+  - drivers/board/backlight.c: `hakios_display_colour()` writes the matrix into the PCC block of DSPP 0 and 1
+    (post-LM, pre-DSC — no GPU cost, honoured in video mode + DSC + fb_direct): DD_DSPP(n) = 0x105000 + 0x8000*n off
+    the MDP base, PCC enable at DSPP+0x1700, nine Q1.15 coefficients column-by-column at 0x10 + 12*in + 4*out,
+    flush via CTL0+0x13C+4n = 1<<4 (DD_DSPP_PCC) and CTL0+0x18 = 1<<29 (DD_FLUSH_DSPP) | 1<<17; the frame's own
+    flush write keeps any pending DSPP bit (`| (rd(ctl+0x18) & DD_FLUSH_DSPP)`); dd_lock serialises frames vs colour.
+  - drivers/board/colour_core.h: converts iOS's linear-light matrix to gamma-encoded PCC gains (x^(1/2.2) rational
+    power, row shares kept, own-colour takes the rounding; gates |v| <= 4.0, white in [1/32, 2.0]).
+  - boot arg display_colour=0 disables it; gate on profile.board popsicle/pandora -> we added pudding.
+- Ported into hyper-90a5447 (patch kernel/dd-map-cache.patch), kernel mach.ufs-root-c72042821829, boot_b 4f6b695b.
+  Verify after flash: no "selector 55 not implemented"; `colour: change N (asked M times): on; of 32768: red ...`.
