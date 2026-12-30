@@ -252,3 +252,22 @@ and from our own experiments on the phone. Links to the sources are in `PORTING-
   captures; CollectionsPoster + the four VFX extensions are in HM_POSTERS). Keep Mercury out (upstream note: 3 s
   metal2vulkan GPU waits, backboardd 14-20 s CPU/30 s, 73-76 C, boot-r9-wp27-h.log). Check with
   `HakiosMetal[MercuryPosterExtension` / `snapshot(MercuryPosterExtension)` in a gallery-session log.
+
+## Screen timeout (Auto-Lock), warmth, video decoder (2026-12-30 05:00)
+
+- Screen timeout: build 614037f5's rootfs still had the OLD libhakios-backlight.dylib ("idle timer +24h keep-awake
+  active (Auto-Lock held off)"). The source in hyper-90a5447 already has the newer inject_backlight.c ("idle timer
+  left as iOS sets it (no boot grace): Auto-Lock is live" + the filter dropping idle-timer resets from
+  -[SBTelephonyManager updateSpringBoard] while no call exists). Rebuilding the rootfs (obj libs rebuilt by
+  inj26.sh) brings it in — that also removes the always-on panel as a heat source (idle log showed 49-50 C with the
+  screen on, guard 0).
+- Video: libhakios-videodec.dylib (components/video/src/videodec.c: FFmpeg n7.1 static H.264/HEVC decoders registered
+  with VTRegisterVideoDecoder) was MISSING from the rootfs — inj26.sh only builds it if
+  $EXT/ffmpeg/prefix/lib/libavcodec.a exists, and external/ffmpeg/build.sh had never been run in this tree. Built it
+  (needs the real host gcc FIRST in PATH — with $XNUDEPS/host/bin first, `gcc` is xnu-clang and configure dies with
+  "Host compiler lacks C11 support"; LLVM=/usr/lib/llvm-20/bin), then inj26.sh produced libhakios-videodec.dylib
+  (2.9 MB), rootfs rebuilt. Decoder settings: thread_count 4, FF_THREAD_SLICE (frame threading may help single-slice
+  streams later).
+- Night Shift: NOT implemented in this port — no colour-temperature/gamma hook anywhere in the tree (CoreBrightness's
+  blue-light client has no driver to talk to; the panel is driven by the MDP direct path). Would need a hook on
+  CoreBrightness's blue-light strength + a warm colour transform (MDP colour LUT/DSP block or a compositor shader).
