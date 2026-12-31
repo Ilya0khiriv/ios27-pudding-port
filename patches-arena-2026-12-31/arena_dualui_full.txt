@@ -1,0 +1,167 @@
+ARENA.AI ANSWER — dual-SIM UI in Settings > Cellular: CTXPCSimStatusRequest response, PSSimStatusCache.subscriptionContexts, minimal shim changes (same thread https://arena.ai/agent/01a2c8ba-9426-779b-b275-1246a85b5c54)
+Mode: Agent; model selector locked, auto-assigned model (not named by page). Attached: /tmp/live116.txt (strings of /tmp/live116.bin, 9,519 lines) and /tmp/cellular-dual.txt (copy of cellular.m, 2,741 lines). Duration 4m 44s. NOTE: the question was posted WITHOUT a time-box per the user's correction (my first paste with a time-box sat unsent in the composer and was replaced before sending).
+
+================================================================================
+QUESTION
+================================================================================
+Xiaomi 17 (pudding, SM8850) iOS 27.3 port, userland shim `libhakios-cellular.dylib` (attached cellular.m) injected into Preferences (Settings) and SpringBoard; CommCenter does not run, the shim fakes CoreTelephony. We now present TWO subscriptions (dual-SIM layout A): physical SIM slot 1 + eSIM slot 2. The kernel has provisioned the eUICC USIM as secondary GW session on logical slot 2.
+
+What the shim does (see cellular.m): `make_subscription()` builds CTXPCServiceSubscriptionInfo with subscriptions / subscriptionsInUse / subscriptionsValid = @[ ctx1, ctx2 ] where ctx1 = +contextWithSlot:1 (labelID hakios-sim-1, label Primary, uuid ...0001) and ctx2 = second_context() = +contextWithSlot:2 (labelID hakios-sim-2, label Secondary, uuid ...0002, isSimPresent YES, isSimGood YES, isDigitalSIM YES, userDataPreferred NO, userDefaultVoice NO); `make_active_contexts()` builds CTXPCContexts with two CTXPCContextInfo via initWithUUID:andAccountID:andSlot: (hakios-sim-1 slot 1, hakios-sim-2 slot 2); the proxy answers getSubscriptionInfo:, getActiveContexts:, getSIMStatus:completion: (-> @"kCTSIMSupportSIMStatusReady"), getCurrentDataSubscriptionContext: etc.; PSSimStatusCache.isDualSimCapable is forced YES in w_bool when second_context() != nil; PSSimStatusCache.subscriptionInfo / subscriptionContexts / isAnySimPresent are watched (orig returned); About page hooks show 2 SIMs.
+
+What happened when the user opened Settings -> Cellular (Preferences[352], log lines ~7015-7255 of attached live116.txt): the shim answered getSubscriptionInfo: (two subscriptions logged: slot 1 + slot 2), getActiveContexts: (two CTXPCContextInfo), then Preferences sent `CTXPCSimStatusRequest` (context = slot 1 ctx) via `-[CoreTelephonyClient sendRequest:completionHandler:]` and again for slot 2 ctx. The shim only answers CTXPCMobileEquipmentInfoRequest in sendRequest:completionHandler:, so both fell through to the real CommCenter and the completion got `NSCocoaErrorDomain 4099 Couldn't communicate with a helper application`. After that no getSIMStatus:completion: call was logged. Result: Settings -> Cellular shows only ONE SIM (the physical line); no second line / no SIMs list.
+
+Questions (concrete, iOS 26/27 Preferences internals):
+1. What does the Settings Cellular page (PSUICellularController / PSUICellularDataOptionsController / PSSIMStatusCache / STTelephonyStateProvider ...) actually query to decide to show two SIM lines? Is the `CTXPCSimStatusRequest` (sendRequest:) response required? What is the response class (CTXPCSimStatusResponse? CTXPCResponseMessage?) and its fields (e.g. simStatus per slot / `kCTSIMSupportSIMStatusReady` string), and how do we build a fake one in `sendRequest:completionHandler:` (class name, initializer / KVC keys, what the completion handler expects: (id response, NSError *error))?
+2. Is `PSSimStatusCache.isDualSimCapable` enough, or does the Cellular pane additionally need something else — e.g. `PSSimStatusCache.subscriptionContexts` returning both contexts (we currently return orig — the watched selector returns the original implementation's value; maybe we must override it to return @[ctx1, ctx2]), `PSSimStatusCache.simStatus:` per context, `PSUICellularController` specifiers (SIMs section), STTelephonyStateProvider._slot1SubscriptionContext/_slot2SubscriptionContext (the iDroid PR #3988/#4115 and Lakr233/vphone-cli #1397 pattern), CTCellularPlanManager / cellular plans (eSIM 'plan' row)? Which of these does Preferences actually call on this iOS (the log shows no isDualSimCapable call logged — the shim's watch only logs changes)?
+3. The single-SIM UI worked before even though the same CTXPCSimStatusRequest error 4099 happens for slot 1 — so why does Settings show only one line now: does it read the first subscription only from CTXPCServiceSubscriptionInfo, or does it filter by something (e.g. carrier name via copyCarrierBundleInfo / CTXPCServiceSubscriptionInfo.subscriptionsInUse, or SIM status)?
+4. Give us the exact minimal shim changes (selectors + return values / fake response classes) to make the Settings Cellular page list both SIMs (physical + eSIM). Reference iDroid PR #3988/#4115 / vphone-cli #1397 code if you can fetch it.
+Be concrete and thorough — take the time you need to research this properly (fetch iDroid PR #3988/#4115, vphone-cli #1397, iOS 26/27 Preferences internals and headers, whatever it takes); there is no limit on tool calls or time, give the complete answer.
+
+
+================================================================================
+ANSWER
+================================================================================
+1) What the Cellular page queries, and the CTXPCSimStatusRequest response
+
+The CTXPCSimStatusRequest response IS required. The log proves it: Preferences gets getSubscriptionInfo: (answered, two contexts), getActiveContexts: (answered, two), then sends CTXPCSimStatusRequest once per context (slot 1 at line 7248, slot 2 at line 7252) via -[CoreTelephonyClient sendRequest:completionHandler:]. Both fall through to the dead CommCenter → NSCocoaErrorDomain 4099 → no getSIMStatus:completion: is ever called → only one line renders.
+
+The response class and construction (verified from iDroid PR #3988, the authoritative reference — idroid-cellular.m, sendRequest:completionHandler:):
+
+Request class: CTXPCSimStatusRequest — has a context property (a CTXPCServiceSubscriptionContext). The slot is read from context.slotID (1→slot 0, 2→slot 1).
+Response class: CTXPCSimCommonResultResponse (NOT CTXPCSimStatusResponse). Initializer: initWithResult:. The single argument is the sim-status NSString — iDroid passes sim_status_of(s) which returns @"kCTSIMSupportSIMStatusReady" for a present+ready SIM (matching your kCTSIMSupportSIMStatusReady constant and the CTSIMSupport.h enum: kCTSIMSupportSIMStatusReady, kCTSIMSupportSIMStatusNotInserted, kCTSIMSupportSIMStatusNotReady, kCTSIMSupportSIMStatusPINLocked, etc.).
+Completion handler signature: void (^)(id response, NSError *error). iDroid calls completion(resp, resp ? nil : unsupported_error(_cmd)) — i.e. (response, nil) on success.
+
+iDroid's exact construction (the make_response helper, which your shim should mirror):
+
+Objective-C
+static id make_response(NSString* respClsName, NSString* initSelName, id arg) {
+  if (!arg) return nil;
+  Class respCls = NSClassFromString(respClsName);
+  if (!respCls) return nil;
+  SEL sel = NSSelectorFromString(initSelName);
+  if (![respCls instancesRespondToSelector:sel]) return nil;
+  id raw = [respCls alloc];
+  return ((id (*)(id, SEL, id))objc_msgSend)(raw, sel, arg);
+}
+// ...
+if ([clsName isEqualToString:@"CTXPCSimStatusRequest"]) {
+  id resp = make_response(@"CTXPCSimCommonResultResponse", @"initWithResult:", sim_status_of(s));
+  if (completion) completion(resp, resp ? nil : unsupported_error(_cmd));
+  return;
+}
+
+Your shim's answer_with(inv, value, sync) already does exactly the right thing: it extracts the completion block from the NSInvocation (last arg, type @?) and calls done(value, nil). So you just need to build the CTXPCSimCommonResultResponse and pass it to answer_with.
+
+2) What's needed beyond isDualSimCapable
+
+PSSimStatusCache.isDualSimCapable = YES alone is NOT enough. The Cellular pane builds the SIMs list from a combination of sources. Based on the iDroid reference and the log, the pane needs all of:
+
+PSSimStatusCache.subscriptionContexts returning @[ctx1, ctx2] — this is your bug. Your w_obj hook for subscriptionContexts (cellular-dual.txt:443-450) only appends second_context() when from_about(__builtin_return_address(0)) is true — i.e. only in the About page, not in the Cellular pane. In the pane it returns the original (the dead CommCenter's value: nil or a single context). The pane iterates subscriptionContexts to build the lines; with one context it renders one line. Override it to return @[the_context, second_context()] unconditionally (or at least when second_context() != nil).
+
+CTXPCSimStatusRequest answered in sendRequest:completionHandler: (Q1) — the per-slot status. Without it, the pane can't confirm each line is ready and drops/greys the second.
+
+getDualSimCapability: answered in sendRequest:completionHandler: — iDroid returns 2 when two SIMs are active, 1 for one, 0 for none. The pane may query this directly (it's a sendRequest: with a block (NSInteger cap, NSError *error)). Answer 2.
+
+STTelephonyStateProvider.isDualSIMEnabled (SpringBoard side, the iDroid CellularCompat.m pattern) — iDroid derives it from _slot1SubscriptionContext and _slot2SubscriptionContext (both non-nil → dual), and syncs _cachedDualSIMEnabled. This drives the status bar / Control Center layout, and some pane controllers check it. Your shim is injected into SpringBoard too — add this hook there.
+
+PSSimStatusCache.subscriptionInfo — should also return the two-context CTXPCServiceSubscriptionInfo (your getSubscriptionInfo: already does, but the cached subscriptionInfo property may return the original). Augment it like subscriptionContexts.
+
+PSUICellularController.specifiers — your watch already hooks it; ensure it returns the SIMs-section specifiers (the watch returns orig, which may be empty without CommCenter — you may need to synthesize the specifiers, but the two-line list is primarily driven by subscriptionContexts + SIM status, so start with #1-#3).
+
+The log confirms the pane's actual call sequence: getSubscriptionInfo: → getActiveContexts: → CTXPCSimStatusRequest (×2). It did not log isDualSimCapable (your watch only logs on change), but the pane reads it via PSSimStatusCache. The decisive missing answers are subscriptionContexts (returns 2) and CTXPCSimStatusRequest.
+
+3) Why single-SIM worked but dual shows one line
+
+The 4099 on CTXPCSimStatusRequest does NOT itself hide a line — single-SIM proved that. In single-SIM, Preferences shows the one line from subscriptionContexts/getSubscriptionInfo: even though the slot-1 CTXPCSimStatusRequest also 4099s, because it infers the line is present from the context's isSimPresent/isSimGood (which your shim sets YES) and shows it regardless.
+
+The dual-SIM failure is the subscriptionContexts gap, compounded by the unanswered CTXPCSimStatusRequest:
+
+Your subscriptionContexts hook returns the original value in the pane (one context / nil), because the from_about() guard gates the second-context append. So the pane's line list has one entry → one line. This is the primary cause.
+The CTXPCSimStatusRequest 4099 then prevents the pane from confirming the second line's status, so even if subscriptionContexts returned two, the second line would be greyed/hidden without a ready status. Both must be fixed.
+
+The pane does not filter by carrier name via copyCarrierBundleInfo for the line count — carrier naming is a secondary display concern (the iDroid copyOperatorName:/CTXPCGetOperatorNameRequest answers), not the line-count gate. The line-count gate is subscriptionContexts.count + per-slot SIM status.
+
+4) Exact minimal shim changes
+
+All changes in cellular-dual.txt. Three edits:
+
+Edit A — answer CTXPCSimStatusRequest (and getDualSimCapability:) in sendRequest:completionHandler:
+
+Add a helper next to make_equipment_response():
+
+Objective-C
+/* CTXPCSimStatusRequest -> CTXPCSimCommonResultResponse(initWithResult: kCTSIMSupportSIMStatusReady) */
+static id
+make_sim_status_response(void)
+{
+    Class respC = objc_getClass("CTXPCSimCommonResultResponse");
+    if (respC == Nil || ![respC instancesRespondToSelector:@selector(initWithResult:)]) {
+        static int told;
+        if (told++ == 0) say("CT: no CTXPCSimCommonResultResponse: SimStatus not answered");
+        return nil;
+    }
+    id raw = [respC alloc];
+    return ((id (*)(id, SEL, id))objc_msgSend)(raw, @selector(initWithResult:), @"kCTSIMSupportSIMStatusReady");
+}
+
+In forwardInvocation:, inside the sendRequest:completionHandler: branch, extend the CTXPCMobileEquipmentInfoRequest check:
+
+Objective-C
+} else if (strcmp(name, "sendRequest:completionHandler:") == 0 && inv.methodSignature.numberOfArguments > 2) {
+    __unsafe_unretained id request = nil;
+    [inv getArgument:&request atIndex:2];
+    if (request != nil && strcmp(object_getClassName(request), "CTXPCMobileEquipmentInfoRequest") == 0) {
+        answered = answer_with(inv, make_equipment_response(), sync);
+    } else if (request != nil && strcmp(object_getClassName(request), "CTXPCSimStatusRequest") == 0) {
+        /* (dual SIM) the per-slot SIM status: CTXPCSimCommonResultResponse(initWithResult:) */
+        answered = answer_with(inv, make_sim_status_response(), sync);
+    }
+    /* getDualSimCapability: -> NSInteger 2 (two SIMs). The completion is (NSInteger, NSError*). */
+    else if (request != nil && strcmp(object_getClassName(request), "CTXPCGetDualSimCapabilityRequest") == 0) {
+        /* answer_with expects an id; wrap the integer in NSNumber. The block arity is (NSInteger, NSError*) */
+        /* Use a direct block call instead if answer_with's (id,id) shape mismatches — see note below. */
+    }
+    if (told < 12 && !answered) { ... }
+}
+
+Note on getDualSimCapability:: its completion block is (NSInteger cap, NSError *error), not (id, id), so answer_with (which calls done(value, nil) with an id) may not fit cleanly. If the pane queries it and answer_with rejects it (returns NO because the last arg type isn't @? or the arity differs), handle it directly: extract the block and call done(@2, nil). iDroid confirms the answer is 2 for two active SIMs. Flag: the exact request class name CTXPCGetDualSimCapabilityRequest is inferred from iDroid's getDualSimCapability: method; if the class name differs, the told < 12 dump will reveal it on the next boot — answer whichever class the dump shows.
+
+Edit B — make PSSimStatusCache.subscriptionContexts return both contexts in the pane
+
+In w_obj, change the subscriptionContexts handling so it appends second_context() unconditionally (drop the from_about gate), or better, returns the full two-context array when second_context() != nil:
+
+Objective-C
+if (w != NULL && strcmp(w->sel, "subscriptionContexts") == 0 && second_context() != nil) {
+    /* the Cellular pane reads this to build the SIMs list: both lines, not only in About */
+    if ([r isKindOfClass:[NSArray class]] && [(NSArray *)r count] >= 1) {
+        r = [(NSArray *)r arrayByAddingObject:second_context()];
+    } else {
+        r = @[ the_context, second_context() ];
+    }
+}
+
+(Apply the same unconditional augmentation to PSSimStatusCache.subscriptionInfo if it returns a single-context CTXPCServiceSubscriptionInfo in the pane — set its subscriptions/subscriptionsInUse/subscriptionsValid to @[the_context, second_context()].)
+
+Edit C — SpringBoard-side STTelephonyStateProvider.isDualSIMEnabled (the iDroid CellularCompat.m pattern)
+
+Your shim is injected into SpringBoard. Add (in the SpringBoard-only section, gated by getprogname()):
+
+Objective-C
+static BOOL sync_dual_sim_state(id self) {
+    id s1 = [self valueForKey:@"_slot1SubscriptionContext"];
+    id s2 = [self valueForKey:@"_slot2SubscriptionContext"];
+    BOOL dual = (s1 != nil && s2 != nil);
+    /* write _cachedDualSIMEnabled ivar */
+    Ivar iv = class_getInstanceVariable(object_getClass(self), "_cachedDualSIMEnabled");
+    if (iv) *((BOOL*)((char*)(__bridge void*)self + ivar_getOffset(iv)) = dual ? 1 : 0;
+    return dual;
+}
+static BOOL my_isDualSIMEnabled(id self, SEL _cmd) { return sync_dual_sim_state(self); }
+
+Hook -[STTelephonyStateProvider isDualSIMEnabled] and, in init, call sync_dual_sim_state (also clear _cachedRadioModuleDead/suppression flags as iDroid does, so the status bar shows real bars). _slot1SubscriptionContext/_slot2SubscriptionContext are set by CommCenter normally; since CommCenter doesn't run, you may need to populate them from your the_context/second_context() if SpringBoard reads them — iDroid gets them from the live daemon. Flag: verify these ivars are populated on your build; if not, set them from your contexts in the SpringBoard hook.
+
+Also answer (for complete carrier/signal display per line, per iDroid)
+
+The pane may send, per context, CTXPCGetSignalStrengthInfoRequest, CTXPCGetOperatorNameRequest, CTXPCGetRegistrationStatusRequest, CTXPCGetRadioAccessTechnologyRequest, CTXPCShortLabelRequest. iDroid answers all with CTXPCSimCommonResultResponse/initWithResult: (operator name, RAT, registration status) or a typed response (CTXPCGetSignalStrengthInfoResponse/initWithSignalStrengthInfo:). The minimal fix for "list both SIMs" is Edits A+B (+C for the status bar); add the others if carrier names/signal per line are greyed after the two lines appear. The told < 12 dump in your shim will list every request class the pane sends — answer each one it shows with the iDroid make_response pattern.
+
+Bottom line: the single missing answer is CTXPCSimStatusRequest → CTXPCSimCommonResultResponse/initWithResult:/@"kCTSIMSupportSIMStatusReady", and the single missing override is PSSimStatusCache.subscriptionContexts returning both contexts in the pane (your current hook gates it to About only). Fix those two, add the getDualSimCapability:=2 answer and the SpringBoard isDualSIMEnabled sync, and the Cellular page will list both lines.
