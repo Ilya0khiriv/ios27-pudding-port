@@ -1,0 +1,116 @@
+ARENA.AI ANSWER — other Snapdragon iOS ports with the GPU working + their fixes (same thread https://arena.ai/agent/01a2c8ba-9426-779b-b275-1246a85b5c54)
+Mode: Agent; model selector locked, auto-assigned model (not named by page). No file attached. Duration 2m 4s (time-boxed prompt).
+
+================================================================================
+QUESTION
+================================================================================
+Research request — MORE Snapdragon devices where an iOS 27 (or iOS 26) port actually has the GPU WORKING (Metal renderer running). We want to learn what their GPU stack and fixes are, to compare with our Xiaomi 17 (pudding, SM8850, Adreno 840) port that uses metal2vulkan over Turnip (Mesa 85fda3b) + AdrenoMetal 243d63c + the HakiosMetal CoreAnimation plugin, with kernel GPU pieces GpuRings/GpuWalker/GpuPower/BoardGPU, dgpu governor, dd direct scanout. Our repo: https://github.com/Ilya0khiriv/ios27-pudding-port
+
+Repos I've seen on GitHub search (open each and look at READMEs, GPU/ dirs, issues, release notes, commit history, patch dirs):
+- soundmidsummer-cloud/haotian-hakios (Xiaomi 15 Pro / SM8750?)
+- Lasar105ch/hakios-xuanyuan (Xiaomi 15 Ultra)
+- nokichh/hakios-shennong (Xiaomi 14 Pro, SM8650)
+- huoxk/UniXNU-socrates (Redmi K60 Pro)
+- xiongnemo/hakios-alioth27 (SD870)
+- waliur29/infiniti-darwin (OnePlus 15, SM8850)
+- melvincarroz/ios-hyper (Xiaomi 17 Pro/Max)
+- liuran001/pandora-ios (Xiaomi 17 Pro, SM8850)
+- Misaki-0412/ios-hyper-pudding (pudding!)
+- UniXNU/AdrenoMetal (Metal API frontend + metal2vulkan)
+- midfzz/ios-hyper-xiaomi-mix3 (SDM845)
+- qwe123cjl/popsicle-ios
+- AboSalah2005/HakiOS-SM-T505N
+- tiann/iDroid, kieled/hakios-device-infiniti, SiLeDeAnSha/hakios-xnu-kernel-pudding, yechenan/UniXNU-pudding — and find any others you can (search "hakios", "ios-hyper", "UniXNU", "metal2vulkan", "AdrenoMetal", "GpuWalker", "dgpu governor", "BoardGPU", "pudding", "SM8850", "SM8650", "SM8750", "Adreno 840", "Adreno 830", "iOS 27 port Snapdragon").
+
+Please report:
+(a) WHICH devices/ports actually have Metal/GPU running (Metal renderer running, not just booting), and their GPU stack: AdrenoMetal/Turnip/metal2vulkan versions (commit hashes), kernel GPU driver pieces (GpuRings/GpuWalker/GpuPower/BoardGPU, dgpu governor, GPU speed tables), display path (dd direct scanout? fb?), and which iOS version.
+(b) Any GPU fixes relevant to OUR current issues, with as much detail as you can find (file paths, commit hashes, patch names):
+   1. random fps drops / frame-time inconsistency (governor votes, thermal guard, presenter, GPU latency spikes, buffer growth — e.g. 707 buffers / 353 MB growing);
+   2. frames with YUV layers falling back to a dd-composed ("dd: not direct") path — Safari heavy scroll lag: presenter waits for GPU composition then latch, m5 YUV->RGB method 42.8 ms tail;
+   3. Dynamic Island fill drawn square — CoreAnimation cornerRadius/masksToBounds coverage shader failing on metal2vulkan (masksToBounds=YES makes m2v drop the container; fillView/roundedFillView/IslandDarkCoreFill/SBSDFView/CASDFElementLayer);
+   4. buffer growth / surface imports re-open (surface idle cache, buffer caps, CaptureReplay driver bug, samples_beside vs feedback loop).
+(c) Links to their patches/commits/PRs.
+
+IMPORTANT: be time-boxed and concise. Do up to ~15-25 web/tool calls (GitHub fetches/searches), then WRITE THE FINAL ANSWER — do not loop; if a repo is empty or unreadable, say so and move on. Structure the answer as (a) a list of devices/ports with GPU working + stack, (b) fixes relevant to our issues (with links), (c) the 3-5 things we should try/cherry-pick first.
+
+================================================================================
+ANSWER
+================================================================================
+(a) Ports with Metal/GPU actually running — device, stack, display path
+
+Same SoC family (SM8850 / Adreno 840) — most relevant:
+
+liuran001/pandora-ios — Xiaomi 17 Pro/Pro Max (pandora/popsicle, SM8850, Adreno 840). iOS 27. GPU working. Stack: Mesa Turnip (Vulkan) + metal2vulkan + AdrenoMetal; same Mesa pin as us. Games run at default frame rates. Graphics: "Adreno 840 through Mesa's Turnip… iOS's interface and apps draw with Metal." github.com/liuran001/pandora-ios
+
+melvincarroz/ios-hyper — Xiaomi 17 Pro/Max (popsicle, SM8850, Adreno 840v2). iOS 27 (24A437/24B119). GPU working. metal2vulkan + Turnip + AdrenoMetal; gpu8_cg clock-gating tunable (PR #58/#65); "120 Hz smooth SpringBoard." Has GPU perf PRs (Weather VFX, m2v reflection/cache, IOSurface listeners — PR #43). github.com/melvincarroz/ios-hyper
+
+kieled/hakios-device-infiniti — OnePlus 15 (infiniti, SM8850, Adreno 840v2). Darwin 27.2 (24B119). GPU working, most detailed stack doc. Adreno 840v2 Gen8, 160 MHz idle-floor DVFS + touch-triggered GPU boost + 2-ring preemption, Turnip A840 + metal2vulkan WAIT_ANY busy-spin fix, HakiosMetal + Mesa freedreno, 120 Hz DPU 13 dual-pipe hardware scanout. 45–48 °C. github.com/kieled/hakios-device-infiniti
+
+SiLeDeAnSha/hakios-xnu-kernel-pudding — Xiaomi 17 (pudding, SM8850, Adreno 840v2). Darwin 27.2 (24B119). GPU working. HakiOS kernel. Adreno 840v2 Phase 1 Async GPU Path (09a61980): GIC SPI 332 completion IRQ + sleep/wakeup path, batched SMMU, BoardGPU kept-pool 48→96 slots (160→192 MB), 120 Hz DCVS tuning. On-device: 4,181 submissions/5 s, 97 FPS, 0 GPU wait, 0 SMMU faults. github.com/SiLeDeAnSha/hakios-xnu-kernel-pudding
+
+yechenan/UniXNU-pudding (and river499/UniXNU-pudding) — Xiaomi 17 (pudding, SM8850, Adreno 840v2). iPadOS 17.7.11. GPU working. Adreno 840v2 Gen8.2.1, GMU/HFI/ZAP PAS 13, 1024 MiB buffer pool, DCVS 160–1200 MHz, DPU v13.0 zero-copy 120 FPS hardware scanout with GPU→DPU fence sync. github.com/yechenan/UniXNU-pudding
+
+tiann/iDroid — Adreno 840/830 on SM8850/SM8750 (Xiaomi 17/15). iOS 27. GPU working, most fixes. metal2vulkan + Turnip + reims-vgpu over KGSL. Extensive frame-stall PRs (see (b)). github.com/tiann/iDroid
+
+Other Snapdragon iOS ports with Metal running (different SoCs, still useful patterns):
+
+superboyyy/hakios-arm64e-dada (azg-dev/ios26-on-xiaomi15) — Xiaomi 15 (dada, SM8750, Adreno 830). iOS 26 arm64e. GPU working: "Adreno 830… Metal → metal2vulkan → Vulkan → Turnip → custom kernel driver." Liquid Glass shaders translate. github.com/superboyyy/hakios-arm64e-dada
+
+mariqnetr/hakios-shennong (nokichh fork) — Xiaomi 14 Pro (shennong, SM8650, Adreno 750). iOS 16.5. GPU working via Mesa freedreno (GLES for CA) + hakios-metal; sgpu_dcvs=1, gpu_recover=1. nokichh fork adds A750 Control Center GMEM fix (FD6_WAIT_FOR_IDLE/FLUSH before fb_read). github.com/mariqnetr/hakios-shennong, github.com/nokichh/hakios-shennong
+
+edi194/hakios-alioth27 — Redmi K40 (alioth, SM8250, Adreno 650). iOS 27.2 (24B119). GPU working via Arcturus Engine (AIR→NIR→ir3, native PM4 — not metal2vulkan/Turnip). 120 Hz scanout. github.com/edi194/hakios-alioth27
+
+huoxk/UniXNU-socrates — Redmi K60 Pro (socrates, SD8 Gen 2). iOS 27.0.1. GPU partial: "Wallpaper and Liquid Glass rendered. Some animations still stutter. DPU direct scanout disabled." github.com/huoxk/UniXNU-socrates
+
+defixoff/hakios-onyx-27.2 — Redmi Turbo 4 Pro (onyx, SM8735, Adreno 825). iOS 27.2. GPU working: metal2vulkan + Turnip, APPS SMMU Direct Scanout, 87 FPS avg / 122 FPS peak, 0 pauses. github.com/defixoff/hakios-onyx-27.2
+
+Empty/unreadable: Misaki-0412/ios-hyper-pudding (documentation-only, no hardware boot, "board remains disabled"); Lasar105ch/hakios-xuanyuan (1-commit README stub); soundmidsummer-cloud/haotian-hakios (GPU bring-up only, "Nothing boots yet"); waliur29/infiniti-darwin (referenced but content not surfaced — the kieled/hakios-device-infiniti repo supersedes it); midfzz/ios-hyper-xiaomi-mix3, qwe123cjl/popsicle-ios, AboSalah2005/HakiOS-SM-T505N — not found in searches.
+
+(b) Fixes relevant to our four issues (with links)
+
+1. Random FPS drops / frame-time inconsistency / governor / buffer growth:
+
+tiann/iDroid PR #926 — "Reduce Adreno 840 frame stalls across Turnip, Metal translation and ikernel" — the comprehensive fix on the exact GPU. Replaces the KGSL timeline polling loop (P99 33.24→24.94 ms), adds a Turnip userspace profile using KGSL fences for timeline waits, reduces submit dependency packing, retains compression, adjusts Metal translator attachment feedback / image-capability caching / allocation-pool wakeups / opaque-window clears, routes present completions by sequence number, reduces IOSurface mapping lock contention. Measured 94–103 FPS on Home Screen, 110–114 FPS Settings. Cherry-pick the highest priority.
+tiann/iDroid PR #2836 — eliminates pre-draw render-pass restarts (defer secondary command buffers until first draw; lazy own_inputs with memoryless scratch) and trims sync/VM overhead. Home GPU time 9.16→8.55 ms (−6.7%). Directly attacks the "extra Clear+Store pass" overhead that hits CA backdrop/Liquid-Glass passes (relevant to Dynamic Island SDF glass too).
+tiann/iDroid PR #3244 — "m2v-complete sleeps on SYNC_FD while events are pending" — on Turnip/KGSL, the m2v completion thread was spinning ~10,000×/s on the timeline WAIT_ANY poll during animations. Fix: wait on the submission's SYNC_FD while events pending. m2v-complete CPU 13.4%→3.6%, wake-ups 10,500/s→480/s. This is a very likely contributor to your kernel_task "frames to the panel" CPU and GPU-wait spikes. Top cherry-pick.
+tiann/iDroid PR #5788 — disable CaptureReplay on Mesa Turnip — KGSL mmap'd every capture-replay allocation (incl. m2v's 64 MiB pool blocks) → RssShmem 62–309 MiB, >200 ms pool stalls. Fix: DriverBug::CaptureReplay for MESA_TURNIP → RssShmem 3.2–5.3 MiB. Directly relevant to your buffer growth.
+melvincarroz/ios-hyper PR #58/#65 — gpu8_cg clock gating — Gen8 hardware clock gating; PR #65 reverts to default off because idle preempt_thread() MMIO-reads G8_CP_RB_RPTR against a gated CP block → SM8850 hard-resets. Keep gpu8_cg=0. Relevant to your governor/thermal behavior.
+kieled/hakios-device-infiniti — 160 MHz idle-floor DVFS + touch-triggered GPU boost + 2-ring preemption + WAIT_ANY busy-spin fix. The idle-floor+boost pattern is the fix for your "gov mostly 222 MHz with short votes" — don't raise the sustained floor; use a low idle floor + touch/frame boost.
+SiLeDeAnSha/hakios-xnu-kernel-pudding release — async GPU completion IRQ (GIC SPI 332) + sleep/wakeup path, batched SMMU, BoardGPU kept-pool 48→96 (160→192 MB). The async-completion path replaces busy-waiting for the GPU — directly attacks your "waiting for the GPU" 3.9–6 ms/frame. Port the IRQ/sleep-wait path.
+
+2. YUV-layer frames falling back to dd-composed ("dd: not direct") / Safari scroll lag / m5 42.8 ms tail:
+
+No single upstream fix found for the exact "dd: not direct + YUV compose" path — this appears specific to your HakiOS MiniIOMobileFramebuffer dd driver. Best hypothesis from the log: the composed path serializes GPU-composition → panel-latch, and the m5 YUV→RGB method (42.8 ms tail) is the cost. The closest upstream analogues:
+tiann/iDroid PR #128 — IOSurface stride alignment (selector 13 → {63,63}): WebKit.GPU makes many small tiles; misaligned strides force placeInPlace() rejection → unshared private copies → more GPU work + surface growth. Your WebKit.GPU holds 148 surface imports / 341 MB — port this first; it reduces the tile-surface pressure that feeds the compose path.
+tiann/iDroid PR #926 — reduces IOSurface mapping lock contention and present-completion serialization; directly helps the compose→present serialization.
+Scion-Project/scion-kernel PR #1101 — disp_scanout and PR #849/#166 — SweetFramebuffer DPP retry — display-side scanout/flip handling; the DPP-retry-with-backoff pattern (don't permanently give up after 17 transient multi-layer frames) is directly relevant to "115 not-direct frames" causing a lasting slowdown. Port the bounded-retry/backoff idea to your dd driver.
+lanyueliang12/k30pro-ios-por — HakiOS MiniIOMobileFramebuffer.cpp/hakios.display.c command-mode tear fix: separate copier thread writing the full frame into the TE idle window (widened to 350 µs before TE). A presenter-side pattern for your dd-compose path.
+
+3. Dynamic Island fill drawn square (CA cornerRadius/masksToBounds coverage shader failing on m2v):
+
+No direct upstream "Dynamic Island square" fix found — this is the least-covered issue. The relevant upstream mechanisms (from earlier research + these ports):
+tiann/iDroid PR #12 — fixes the RGB10A8_2P_XR10 alpha-plane framebuffer-fetch refusal (the luma_boost_lph/FramebufferFetch refusal that aborts backboardd on Adreno 840 without VK_EXT_attachment_feedback_loop_layout). Uses a shadow-image fallback for the alpha plane. This is the same class as the CA coverage-shader pipeline refusal — if your Island fill/SDF pipeline is being refused, this shadow-fallback pattern is the fix direction.
+tiann/iDroid PR #5786 — prefer samples_beside over feedback loop — on Turnip, CA backdrop/Liquid-Glass passes sampling a disjoint mip fell into found.looped=true → GMEM disabled → 9–33 FPS. Fix: check samples_beside()/element_beside() first. Relevant to the SDF glass backdrop passes — cherry-pick.
+tiann/iDroid PR #2836 — defers secondary render passes / lazy own_inputs with memoryless scratch; removes the empty Clear+Store pass that hit CA mipmap/backdrop passes. Relevant to the Island fill's coverage-shader pass.
+melvincarroz/ios-hyper PR #43 — Weather BGRA8Unorm_sRGB render-target usage hook + m2v reflection fixes (rasterization_rate_map_data, REVFXLightConstantBuffer_s). The pattern of extending the ensureRT hook for specific format/backtrace is how they handle CA render-target shape issues — apply the same hook to the Island fill/SDF formats.
+
+4. Buffer growth / surface re-opens (idle cache, caps, CaptureReplay, samples_beside):
+
+tiann/iDroid PR #5301 — shared-memory GPU RPC + two-tier live surface idle cache — the fix for 707 buffers/353 MB growth. One-way IPC (150–220 µs→30–40 µs/call), idle hits + unheld releases with 0.000 ms writeback. Surface re-opens 14–21→0; warm launch 88→109 FPS. Top cherry-pick for buffer growth.
+tiann/iDroid PR #5788 (CaptureReplay) and PR #5786 (samples_beside) — both reduce memory pressure and pass restarts.
+SiLeDeAnSha/hakios-xnu-kernel-pudding — BoardGPU kept-pool expansion (48→96, 160→192 MB) + batched SMMU. Your m2v_pools=96 already matches; the growth is surface re-opens, so #5301 matters more.
+(c) What to try / cherry-pick first (ranked)
+
+tiann/iDroid PR #3244 (m2v-complete SYNC_FD sleep) — smallest, kills the ~10,000 wake-ups/s completion-thread spin; likely cuts your kernel_task "frames to the panel" CPU and GPU-wait spikes immediately. Apply to your m2v complete.rs/SYNC_FD patch.
+
+tiann/iDroid PR #5788 (CaptureReplay driver bug for MESA_TURNIP) — check your driver_bugs.rs; if the flag isn't set for MESA_TURNIP, this alone may explain a chunk of your buffer growth and GPU-wait. One-line-ish fix.
+
+tiann/iDroid PR #5301 (two-tier live surface idle cache) — the real fix for 707 buffers/353 MB. Port the idle-cache portion first (before the full shm-RPC).
+
+tiann/iDroid PR #128 (IOSurface selector-13 {63,63}) + PR #12 (RGB10A8_2P_XR10 shadow-fallback) — for Safari scroll tile pressure and the CA pipeline-refusal class (also covers the Dynamic Island coverage-shader path). Port to your kernel/iosurface.cpp and m2v lowering.
+
+tiann/iDroid PR #926 (KGSL timeline wait → KGSL fences; Turnip profile; IOSurface lock contention) — the comprehensive A840 frame-stall fix; cherry-pick the Turnip profile + KGSL-fence-wait portion.
+
+Governor/display pattern to adopt (not a patch, a config): switch from "raised sustained floor" to kieled's 160 MHz idle-floor + touch-triggered boost + 2-ring preemption, and port SiLeDeAnSha's async GPU completion IRQ (GIC SPI 332 sleep/wakeup) to replace busy-waiting. Keep gpu8_cg=0 (hard-reset risk). This addresses the root of your "gov at 222 MHz + GPU-wait 3.9–6 ms" without the thermal/reset downsides of a high sustained floor.
+
+Caveat: I did not pull the fresh 1e45b69 tarball; the cherry-pick targets above are identified from upstream iDroid/ios-hyper/HakiOS sources and map to your m2v gpu/patches/, kernel/iosurface.cpp, ipc.cpp, driver_bugs.rs, and MiniIOMobileFramebuffer.cpp/dd driver. Diff your current patches against the fresh tarball to get exact line numbers before applying — your m2v is at 2d78d33a (newer than iDroid's pinned base for some PRs), so some patches may need rebasing.
