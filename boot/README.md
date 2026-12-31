@@ -1,3 +1,7 @@
+# Compiled boot files (latest build, 2026-12-31 10:05 UTC, kernel mach.ufs-root-0ee5f9a808ec, th_gtrip=880)
+
+- `boot_b-avb.img` = `boot_b-0ee5f9a8-th880.img` (100663296 B, sha256 a792f5fef8f8d5d6926de8b754c24d1809da16795754ebefc9c28433fd6084b3) — daily cmdline with `th_gtrip=880` (thermal guard trips at 88 C instead of 85 C, per the SiLeDeAnSha base), island tweak back to masksToBounds=NO. Flashed and booted (launchd, host clock 19.2 MHz, presenter cpu 1).
+
 # Compiled boot files (latest build, 2026-12-30 23:19 UTC, kernel mach.ufs-root-0ee5f9a808ec, loader with USB restart after a recording)
 
 - `boot_b-avb.img` (100663296 B, sha256 3424119a9108664fd6618f8037baa114451e2277814a00e4e45502bba3e5dd3e; also `boot_b-0ee5f9a8-usb-restart.img`) — slot_b boot image, daily cmdline (th_gtrip=850, no rec args), loader restarts the USB device (stop + start) before entering its command loop when the kernel returns a screen recording.
