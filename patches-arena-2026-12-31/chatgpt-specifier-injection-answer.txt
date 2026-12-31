@@ -1,0 +1,65 @@
+# ChatGPT answer — 2026-12-31T18:02:01.367Z
+# https://chatgpt.com/c/6b36787f-2dd4-83ed-b30c-411947f6d85a
+# model: 6.2 Sol Work
+
+Try insertContiguousSpecifiers:afterSpecifierID:animated: on the visible PSUICellularController after its stock viewDidAppear:. For that test, make your specifiers hook log-only. Your current log proves that the hook returned a larger array. The decisive check is whether the controller can resolve HAKIOS_SIM_1 to an index path in the table it actually renders.
+
+The iOS 26 PSListController dump exposes _specifiers, _groups, _specifiersByID, and a separate specifierDataSource. It also exposes createGroupIndices, specifierForID:, and indexPathForSpecifier:. That makes a detached return array or stale group indices the first thing I’d investigate. I could verify those declarations and the older PreferenceLoader implementation. The public port’s main still points to 99a6f01, so I could not inspect the new injection code or verify which path the live iOS 27.3 controller takes. 
+theapplewiki.com
++2
+ iOS 26 PSListController header
+
+First test
+
+Run this on the main thread after the original appearance method, with the three specifiers freshly constructed. If the class inherits viewDidAppear:, install the hook on PSUICellularController itself so the test stays scoped to Cellular.
+
+Objective-C
+// Keep -specifiers log-only for this run.
+if ([controller specifierForID:@"MOBILE_DATA_SETTINGS"] &&
+    ![controller specifierForID:@"HAKIOS_SIMS_GROUP"]) {
+    [controller insertContiguousSpecifiers:@[group, sim1, sim2]
+                         afterSpecifierID:@"MOBILE_DATA_SETTINGS"
+                                  animated:NO];
+}
+
+PSSpecifier *installed = [controller specifierForID:@"HAKIOS_SIM_1"];
+NSIndexPath *path = installed ? [controller indexPathForSpecifier:installed] : nil;
+NSLog(@"SIM insertion controller=%p installed=%@ indexPath=%@",
+      controller, installed, path);
+
+This uses the list controller’s own insertion path for the group and both rows together. Your observed position is fine. Inserting a group after MOBILE_DATA_SETTINGS and before the next group header creates a new section without splitting the following section. Moving it to the top is useful only as a visibility test. 
+GitHub
++1
+
+Observation after insertion	What to check next
+specifierForID: finds the row, the index path exists, and the row renders	The row definition works. Keep the controller insertion path. If a cellular state refresh removes the group, trace reloadSpecifiers and reinsert after the stock rebuild only when the group ID is absent.
+_specifiers contains the ID but the index path is missing or wrong	The array and the controller’s ID/group metadata disagree. Trace setSpecifiers: and createGroupIndices on this instance. Verify the resulting section and row counts.
+The controller resolves the index path but the screen never asks for that row	Log controller.table, table.dataSource, and which table is visible. Trace numberOfSectionsInTableView:, tableView:numberOfRowsInSection:, and tableView:cellForRowAtIndexPath:. Also log the class returned by specifierDataSource. The visible pane may consume a different list or a snapshot taken earlier.
+The screen asks for the injected row but the getter stays silent	Investigate cell and getter configuration. Log the actual cell class, the installed specifier’s cellType and target, and hasValidGetter. Call [installed performGetter] once as a diagnostic and check that it returns your string.
+
+I would use setSpecifiers: before writing _specifiers directly if you need to replace the entire list. If the runtime trace instead shows the stock builder assigning _specifiers during initial construction, installing your augmented array at that same point follows the older PreferenceLoader pattern. object_setIvarWithStrongDefault can store the object. It cannot update section indices, ID lookup, cached cells, or the visible table on its own. Likewise, patching specifierAtIndexPath: alone risks making row lookup disagree with row counts. Trace both before changing either. 
+GitHub
++2
+
+If specifierDataSource is non-nil, trace its specifiersForSpecifier:observer: and the controller’s invalidateSpecifiersForDataSource: before assuming the table is SwiftUI. The iOS 26 headers expose that data-source route alongside ordinary UITableViewDataSource methods on PSListController. iOS 26 PSSpecifierDataSource header
+
+Cell type and a getter-free control
+
+Theos’s PSCellType enum puts PSTitleValueCell at 4, and the iOS 26 runtime dump exposes both a real cellType field and +[PSTableCell cellTypeFromString:]. On your build, log +[PSTableCell cellTypeFromString:@"PSTitleValueCell"] and compare it with the installed row’s cellType. The factory’s cell: argument sets the typed field. You do not need a second "cell" property, a bundle, or a detail class for a programmatic read-only value row. The target is the controller instance, and @24@0:8@16 fits an object-returning getter with one object argument on arm64. Verify the target and getter on the installed specifier in case the list copies or transforms it. 
+GitHub
++1
+ iOS 26 PSSpecifier header
+
+For the first run, make one row a PSStaticTextCell with the label HAKIOS SIM row probe and get:NULL. If the static label is missing and the ID has no index path, you can leave getter debugging aside. If the static label appears, switch that row back to PSTitleValueCell with hakiosLineStatus:. To answer what Apple uses for MOBILE_DATA_SETTINGS and CELLULAR_PLACARD on 24C69, log each visible row’s cellType, cellClass property, and the actual class returned by tableView:cellForRowAtIndexPath:. I could not verify those two runtime cell types from the public declarations.
+
+What working tweaks do
+ArtikusHG’s PreferenceLoader calls the original builder, makes a mutable copy, adds a group and its rows, assigns that array to _specifiers, and returns the same array. It does this during initial loading. The useful part for Cellular is keeping the returned list and the controller’s backing list in sync. 
+GitHub
+For an already loaded pane, the dynamic Preferences example uses the controller’s insertion and removal methods to update an existing list. That is the pattern I’d try first here because your stock rows already render. 
+GitHub
++1
+Yves000’s iOS 18+ PreferenceLoader fork handles the Settings root through its SwiftUI model. Its source explicitly switches away from the legacy root-controller hooks for that screen. That establishes why the root needs a different recipe. For Cellular, the visible table and its data source tell you whether that distinction matters. 
+reddit.com
+ Modern root injection source
+
+The shortest conclusive trace is same controller pointer → inserted ID resolves → index path exists → visible cell callback sees that ID. Once those four checks pass, any remaining silence from hakiosLineStatus: is a cell or accessor issue.
