@@ -1,0 +1,158 @@
+Keep UIM secondary GW at 0x02. Bind the second NAS client with 0x01. Bind the second WDS client with 0x00000002. Those values belong to three different enums. The first kernel change I’d make is to record the result of UIM 0x0038, read back the secondary GW mapping, and then query NAS on a confirmed secondary binding. On the UI side, the strongest lead is the cellular plan list and its context-to-plan mapping. The iOS 26 headers expose that path separately from subscriptionContexts. 
+freedesktop.org
++5
+
+What live122.txt establishes
+Evidence	What it establishes
+prov2 1, prov2 sent 1	The secondary provisioning branch ran. Both values are set before qrtr_send(), whose return value is ignored. The capture has no matching 0x0038 result or decoded secondary GW index.
+Two present, active physical slots, mapped to logical slots 1 and 2	Both cards are visible to UIM. The slot’s active bit describes the slot mapping. Secondary GW provisioning and network registration require separate evidence.
+NAS 0x0024 indication at line 5745	I decoded registration 1, CS attach 1, PS attach 1, LTE 8, and serving PLMN 250-02, MegaFon. The receiving code has no confirmed secondary binding. This capture leaves YOTA’s registration state unknown.
+WDS 0x00AF success at line 2794	The ordinary internet WDS client already binds primary on mux 1, at mpss-dual12.c:7117. The IMS client also binds primary, on mux 2. So 0x00AF works for primary on this firmware. Secondary remains untested.
+Two Settings contexts, followed by a 16- or 18-specifier pane	The watch logs the original subscriptionContexts return before appending anything. Settings already had two contexts on those calls. The visible failure is downstream of that array.
+
+I checked the attached source files byte for byte against the paths at 99a6f01. One build detail remains uncertain. The capture’s keep_sim_fields log names 24C69, while the attached implementation has 24A437-specific strings. I used the capture for runtime observations and the matching repository sources for the code paths below. Project repository
+
+A. Settings → Cellular
+Trace the plan list and the subscription menus separately
+
+The public iOS 26 dump exposes these selectors on PSUICellularController:
+
+setSubscriptionContextAndPlanProperties
+setUpCellularListGroup:
+deviceIsDualSIMCapableAndPlansExist
+eSIMExistsInSubscriptionContexts
+setUpSubscriptionContextMenusGroup:
+createOrUpdateSubscriptionContextMenuGroup:
+
+It also exposes -[PSUICellularPlanListGroup specifiers] and -[PSUICellularPlanManagerCache subscriptionContextForPlanItem:cachedSubscriptionContexts:]. PSUISubscriptionContextMenusGroup is a group builder with SIM, network-selection, calling, roaming, and other subgroups. The existing SUBSCRIPTION_CONTEXT_MENUS_GROUP specifier is consistent with that builder being reached while the separate list of lines is missing. The headers identify the methods and types. The exact branch and call order inside 24C69 remain unverified. Controller header · Plan list group · Subscription menus group · Plan manager cache
+
+For the next Preferences launch, add these traces after SettingsCellularUI loads and before opening Cellular:
+
+Trace on 24C69	What to log
+-[PSUICellularController setSubscriptionContextAndPlanProperties], setUpCellularListGroup:, deviceIsDualSIMCapableAndPlansExist, eSIMExistsInSubscriptionContexts, shouldShowDataPlans	Actual method presence and encoding, caller, boolean results, and specifier IDs added to the passed array.
+-[PSUICellularPlanManagerCache planItems], embeddedPlanItems, hasSubscriptions, subscriptionContextForPlanItem:cachedSubscriptionContexts:	Count and class of items, UUIDs, embedded/physical classification as exposed by the objects, and which context each item resolves to. Compare to -[CTCellularPlanManager planItemsShouldUpdate:] if the cache fetches an empty list.
+-[PSUICellularPlanListGroup specifiers] and -[PSUISubscriptionContextMenusGroup specifiers]	Log both returned arrays independently. For each row, record identifier, name, cell type, detail class, and the property keys carrying the line’s context or plan reference.
+-[PSSimStatusCache simStatus:], isAnySimPresent, subscriptionInfo, and subscriptionContexts	Log the actual slot and UUID passed to simStatus:, original and returned status, and cache instance. For subscriptionInfo, log the UUIDs in all three arrays. Also trace the tps_activeSubscriptionSet and tps_subscriptionSet accessors if invoked.
+
+That trace gives you a concrete repair in each case. If the list builder sees zero plan items, inspect the caller of planItems and supply the expected plan objects for the two real lines. If it sees two items but resolves only one context, fix the UUID/reference mapping at subscriptionContextForPlanItem:cachedSubscriptionContexts:. If it receives two matched items and still emits no rows, inspect the branch in setUpCellularListGroup: or the list group’s specifiers before overriding a capability. The iOS 26 CTCellularPlanItem header exposes separate initializers for ICCID-backed items and CTCellularPlan-backed items. It does not establish the numeric plan type or settings mode that 24C69 expects for this eSIM. A stock two-line capture of those getters would settle that. Plan item header · Plan manager header
+
+What to change in the current shim
+
+Fix context identity first. my_sim_status() checks context == second_context(). A copied or reconstructed slot-2 context misses that override and gets logged as “line 1.” Use the stable UUID and slotID to route both simStatus: and CoreTelephony replies. live122.txt shows Ready on the path your hook calls “line 1” and supplies no verified cache result for an argument identified as slot 2. Also fix the empty-array case in w_obj: an empty NSArray currently receives only second_context(). Prefer deriving the array from the canonical subscription snapshot. 
+Attached shim
+
+Verify the eSIM classification at runtime. The 24C69 CTXPCServiceSubscriptionContext method and ivar dump lists isSimPresent, isSimGood, isSimHidden, and isSimDataOnly. It has no isDigitalSIM or setIsDigitalSIM: entry, and the public iOS 26 class has the same omission. Your guarded setter provides no evidence that Apple’s UI recognizes slot 2 as embedded. Trace eSIMExistsInSubscriptionContexts, embeddedPlanItems, and the plan-to-context match. Set or verify isSimHidden = NO and isSimDataOnly = NO for each exposed voice-capable line. Context header · 
+Attached capture
+
+Keep the SIM-status response class. CTXPCSimStatusRequest → [[CTXPCSimCommonResultResponse alloc] initWithResult:@"kCTSIMSupportSIMStatusReady"] → completion (response, nil) matches both the public header and the iDroid implementations. The direct getSIMStatus:completion: form takes the status string. Log the request context, response class, -[response result], and the resulting cache value. The generic sendRequest:completionHandler: log and the disappearance of a 4099 establish less than that round trip. A SIM can be Ready while NAS has no service. 
+GitHub
++2
+ Response header
+
+Keep SpringBoard’s state tied to its own two real contexts. iDroid #3988 and #4115 derive isDualSIMEnabled from _slot1SubscriptionContext and _slot2SubscriptionContext, synchronize the cached flag, and deliver subscription/SIM state changes to interested clients. Your hook proves the getter returns YES in SpringBoard. It does not establish that both provider contexts are populated or that Preferences calls that provider. vphone-cli #1397 is useful for context-aware carrier, number, and status getters. Its review explicitly caught slot 2 inheriting slot 1’s profile. The patch does not establish a Settings SIM-list gate. Your carrier cache overrides currently return the single modem operator for any context, so apply the same UUID/slot routing there. 
+GitHub
++2
+
+For the outstanding 4099s, I would prioritize by which builder actually consumes the reply. OneiOS’s disassembly notes from 24B156 put embedded-only configuration in shouldShowNoSIMsOrActivatePlansUI, and dynamic configuration in the isESIMUnavailable path used by setUpAddPlanGroup:. Your general no-SIM gate already returns NO. isAnySimPresent is likewise a presence aggregate, not a row count. For this mixed device the semantic answer to isEmbeddedSIMOnlyConfig: is false. The 24C69 response classes for embedded-only, dynamic configuration, and Quick Switch remain unverified. The iOS 26 header does confirm CTXPCGetIsNetworkSelectionMenuAvailableResponse -initWithIsAvailable:(BOOL) for the network-selection menu. The generic CTXPCBooleanResponseMessage -initWithResult:(BOOL) also exists, but its existence alone does not identify which requests consume it. Inspect the CoreTelephony response-reading block before wiring it to a request. The slot-1 network-selection, PIN, and toolkit calls are evidence of that line’s menu being built. 
+GitHub
++1
+ Network-selection response header
+
+A minimal fallback that you can implement now is a read-only SIMs group. Use +[PSSpecifier groupSpecifierWithName:], then two PSTitleValueCell rows created with +preferenceSpecifierNamed:target:set:get:detail:cell:edit:. Give them stable PSIDKey values such as HAKIOS_SIM_1 and HAKIOS_SIM_2, set target to the controller, and use an object-returning getter such as hakiosLineStatus: with one specifier argument. Store the UUID or slot in a private specifier property. Leave the setter, detail class, and edit class empty, and use the standard cell with no bundle or icon override. Insert the group before SUBSCRIPTION_CONTEXT_MENUS_GROUP when the native line group is absent, and return a fresh array on refresh so the rows cannot accumulate. Display Registered, Searching, or Registration unverified from per-line kernel state. For tappable native rows, capture the stock row’s detail class and context/plan reference first. The public headers show a PSUICellularPlanDetailController, but do not establish its 24C69 specifier contract. 
+GitHub
++2
+
+B. Modem bring-up for both lines
+1. Confirm the UIM mapping
+
+The outgoing 0x0038 in the attachment matches libqmi. In the byte layouts below, each TLV includes its tag and little-endian length. Use the actual slot-2 USIM AID. 
+GitHub
++2
+
+Operation	Exact encoding
+UIM Change Provisioning Session 0x0038, secondary GW activate	01 02 00 02 01
+Application Information for slot 2 and AID of length N	10 [N+2 as LE16] 02 [N as u8] [N AID bytes]
+Successful operation result	02 04 00 00 00 00 00, on a response with the matching transaction and message ID
+UIM Get Card Status 0x002F	Empty request. In response TLV 0x10, offsets 0, 2, 4, and 6 hold primary GW, primary 1X, secondary GW, and secondary 1X as little-endian u16.
+
+Decode each non-`0xffff` index as zero-based card index in the high byte, zero-based app index in the low byte. For card 2, app 1 in human numbering, expect secondary GW 0x0100, wire bytes 00 01. Resolve the index into the returned card/app array and compare its type, state, and AID against the requested USIM. qmicli adds one to both indices when printing. Your existing primary print uses the raw indices. Use UIM 0x0047 TLV 0x10 for the physical-to-logical mapping and ICCID, since ICCID belongs to that response rather than to the GW index. The 0x0038 activation is the requested session change. With the intended mapping already present, no activation or session reset is needed. With an absent mapping, send one activation and verify it by readback. 
+Git at Google
++1
+
+For GW provisioning, select the enabled profile’s USIM app, type 2. ISIM is for IMS, and CSIM belongs to the CDMA/1X path. Type 0 is unknown. The eSIM working when it was primary is a useful control for the profile itself. isEUICC=0 and 02 00 00 tell you this 0x0047 response reports two zero-length EIDs. They are separate from the USIM provisioning result. 
+GitHub
++3
+
+2. Bind NAS before reading or driving subscription 2
+
+NAS 0x0045 is documented in Qualcomm’s public Gobi API, even though libqmi’s NAS JSON omits it. Gobi describes TLV 0x01 as a one-byte NAS subscription type, primary 0, secondary 1, tertiary 2. The newer qcom-band-menu QRTR implementation sends the same one-byte layout, using a distinct socket for each line. Send 01 01 00 01 on the second NAS client, wait for the matching success response, and keep subsequent queries on that same client. Opening another socket to server port 196 just gives you another client. The number 196 supplies no subscription identity. 
+Git at Google
++2
+ Gobi TLV definitions · QRTR bind implementation
+
+Query NAS Get Supported Messages 0x001E, with no input TLVs. On success, response TLV 0x10 begins with an LE16 bitmap byte count. In the bitmap after that count, NAS 0x0045 is byte 8, mask 0x20. Also log the bits for 0x004B, 0x005C, and 0x007C if you intend to use those probes. The attachment contains no NAS bitmap or bind response for this boot. The successful WDS 0x00AF result answers a different service’s capability question. If the NAS bitmap query is unavailable, the actual 0x0045 result on the separate diagnostic client is the next check. Record the advertised NAS service instance as well as node and port. 
+Git at Google
++2
+
+3. Observe registration before forcing it
+
+Start with read-only requests on the confirmed binding. Your question mixes several message IDs. The constants at mpss-dual12.c:7469 already use the correct IDs for the three operations implemented there. 
+Git at Google
++3
+
+NAS operation	Wire details
+Register Indications 0x0003	13 01 00 01 for serving system, 18 01 00 01 for system info, 19 01 00 01 for signal info. Optional 0x14 and 0x15 with u8=1 enable standby/subscription events.
+Get Serving System 0x0024 and indication 0x0024	Empty request. TLV 0x01 is registration, CS attach, PS attach, selected network, RAT count, then RAT bytes. Registration 1 means registered, PS attach 1 means attached, and RAT 8 is LTE. TLV 0x12 is MCC LE16, MNC LE16, and the length-prefixed operator name.
+Get System Info 0x004D and indication 0x004E	LTE service status is 0x14, LTE system info is 0x19. LTE service status 2 means available. SIM reject is 0x27 in the response and 0x28 in the indication.
+Get Signal Info 0x004F and indication 0x0051	LTE TLV 0x14 is RSSI i8, RSRQ i8, RSRP LE i16, and SNR LE i16. 0x0020 is the older Get Signal Strength request.
+Get System Selection Preference 0x0034	Empty request. Read mode mask 0x11, selection mode 0x16, and service domain 0x18 LE32. The attachment currently looks for the domain in 0x1C. 0x0030 is the System Selection Preference indication.
+Initiate Network Register 0x0022	Automatic action 01 01 00 01. Wait for a successful response, then check serving system again. The response acknowledges the request; registration is visible in NAS state.
+Set System Selection Preference 0x0033	Use only if readback warrants a change. For an automatic-selection test, TLV 0x16 is 16 05 00 00 00 00 00 00 for auto mode with zero MCC/MNC. Optional power-cycle duration is 17 01 00 00. Leave the existing RAT and band preferences out of this request.
+
+The modem can acquire service automatically if the second logical modem is enabled, its USIM is provisioned, and network selection permits it. NAS binding routes this client’s reads and commands. It does not itself enable dual standby. live122.txt cannot settle whether this SM8850 build automatically acquires YOTA after provisioning. First observe on the bound client. If the subscription is active and eligible but stays unregistered, send one automatic 0x0022 on that client and observe again. An unbound 0x0022 can be accepted in the default context, so a success there is ambiguous and can reselect the primary line.
+
+If the secondary GW mapping is correct but the secondary subscription reports inactive, check NAS Get Dual Standby Preference 0x005C and Get Subscription Info 0x007C if advertised. In the public Gobi schema, 0x005C has standby mode in TLV 0x10 (u8) and priority, active, default data, and default voice in 0x11–`0x14`. 0x007C has the active flag in TLV 0x11 (i8) on the bound subscription. The legacy Set Dual Standby Preference is 0x004B, with standby mode in TLV 0x10 (u8), where 2 and 4 are dual-standby variants with and without tune-away. I would use those readbacks first and compare with a same-device HyperOS trace before issuing the legacy setter. Android’s radio config can enable multiple logical modems independently of SIM-slot mapping. Qualcomm advertises multi-SIM capability for SM8850 and Xiaomi advertises nano-SIM plus eSIM for the global Xiaomi 17. Those sources do not establish the exact enablement sequence for this firmware. 
+Git at Google
++3
+ Gobi standby TLVs
+
+4. Bring up YOTA data after proving both registrations
+
+For the first test, keep both lines registered and switch one internet data session from MegaFon to YOTA. Reuse the port’s proven internet mux 1 after stopping its existing session. Mux 2 is already assigned to IMS in this driver. A mux ID is a QMAP routing choice, independent of the subscription ID. iPhone’s normal dual-SIM operation likewise selects one cellular data network at a time. 
+Apple Support (UK)
++2
+
+Stop primary internet with WDS 0x0021, TLV 0x01 = its LE32 packet handle. On a fresh WDS client, follow the order already used by the port: 0x00A2 Bind Mux Data Port, then 0x00AF Bind Subscription, then 0x004D Set IP Family. For the existing embedded IPA endpoint/interface and mux 1, 0x00A2 payload is 10 08 00 04 00 00 00 01 00 00 00 11 01 00 01.
+Send secondary WDS 0x00AF payload 01 04 00 02 00 00 00. Wait for success. If supported, read back with WDS 0x00B0, empty request, response TLV 0x10 = LE32 2. For IPv4, WDS 0x004D payload is 01 01 00 04.
+Start WDS 0x0020 with the profile or APN that worked on YOTA. TLV 0x31 is a u8 3GPP profile index, 0x14 is the APN string, and 0x19 is the IP-family preference. On success, record the handle from TLV 0x01. On failure, record call-end TLVs 0x10 and 0x11. Verify connection with 0x0022, addresses and routing with 0x002D, and packets in both directions on the selected mux. The current IPv4 settings request uses mask bytes 10 A3 00 00 in TLV 0x10.
+If the binding reads back as secondary and Start Network still refuses, capture the default-data-subscription switch made by HyperOS on this unit. WDS client binding and the modem’s data preference are separate state. The exact DDS control message used by this build remains unverified. Also use slot-2 ICCID and home-network state for APN/profile selection. The attachment’s APN chooser reads global ICCID/MCC/MNC values, which currently describe the primary path. 
+GitHub
++2
+C. Driver changes that make the next boot conclusive
+
+Move provisioning into a persistent state machine. The secondary-send flag is set before send success, uim_receive() sets sim_register_again on any 0x0038 message without checking result or transaction, and only step_nas() consumes that flag at line 11232. The late path in nas_thread() at line 11545 calls sim_probe() but never performs that follow-up. step_nas() can also close the probe ports when primary comes up. Keep the secondary client alive beyond primary bring-up. Track send success, reply result, and mapping readback separately. Clear pending state on service restart or card change. Rebind the NAS client after a subscription disappears and returns. The modern QRTR reference implementation documents a stale secondary socket falling back to primary after a SIM disable/re-enable. 
+GitHub
+ 
+Attached driver
+
+Serialize dependent operations, and leave the read-only polling available. A concurrent NAS read and UIM transaction 0x0039 are on different service/client paths. They do not collide by sharing the modem. The relevant ordering is successful UIM activation → card-status readback → successful NAS bind → secondary NAS query or registration. Periodic Get Card Status is a read. The driver’s receive handler can mutate state on a status response, including the legacy slot-switch fallback at line 7957 if the first card is temporarily unavailable. For a strict layout-A trial, use the actual boot option modem_sim_switch_off=1. Keep per-slot change detection so removing or re-enabling one line can invalidate its state while the other card remains present. 
+Git at Google
++1
+
+Take the EID probes out of the first registration trial. Both Send APDU arrays put 02 where the high byte of the slot TLV length belongs. Slot 2 must be 01 01 00 02. The raw APDU TLV for the five bytes in the file is 02 07 00 05 00 00 CA 00 5A 00. Several Read Transparent arrays also end with 11 01 00 and omit the declared value byte. Omit that optional TLV or provide the value and fix the length. The present probe failures therefore cannot distinguish malformed framing from an unavailable EID. 
+Git at Google
+
+I’d retain these milestones in the periodic summary so they survive ring rollover. These are example success lines, not lines from this boot:
+
+Plain text
+uim sub2: tx=0x39 msg=0x0038 send=0 result=0 error=0
+uim map: primary_gw=0x0000 secondary_gw=0x0100 slot2_usim_aid_match=1 app_ready=1
+nas sub2: msg=0x0045 bind_value=1 result=0 error=0 client=<local-port>
+nas sub1: registered=1 ps=1 home=250-02 serving=<plmn>
+nas sub2: registered=1 ps=<state> home=250-11 serving=<plmn>
+wds sub2: bind_readback=2 mux=1 packet_handle=<handle> rx=<count> tx=<count>
+Preferences: cellular plan rows=2 slot1=<row-id> slot2=<row-id>
+
+Use two bound registrations in the same interval as the radio acceptance test. YOTA’s serving PLMN can differ from its home PLMN, so identify it by the binding plus the slot/profile identity, then report both PLMNs. A successful YOTA data session while MegaFon stays registered proves the requested standby-plus-data behavior. If both lines must also take calls or texts, verify per-line IMS/voice and SMS separately. The existing IMS WDS path explicitly selects primary.
+
+I verified the packet layouts, source paths, and retained log evidence. The exact native SIM-list branch on 24C69, NAS 0x0045 support on this modem build, and the stock secondary-stack/DDS sequence remain unverified. The search queries, direct source links, and lookup results are in

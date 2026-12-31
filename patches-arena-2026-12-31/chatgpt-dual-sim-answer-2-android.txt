@@ -1,0 +1,134 @@
+# ChatGPT answer — 2026-12-31T16:07:57.349Z
+# https://chatgpt.com/c/6b36787f-2dd4-83ed-b30c-411947f6d85a
+# model: 6.2 Sol Work
+
+HyperOS proves this Xiaomi 17 can keep MegaFon and YOTA registered on LTE at the same time. It also gives you a useful clue about the eSIM: Android exposes YOTA as a local SIM and reports isEmbedded=0, while the modem still registers it. Treat slot mapping, GW provisioning, logical modem enablement, and default data selection as distinct state. The most useful next capture is YOTA off → YOTA on, with MegaFon kept as the data SIM. Then capture a separate MegaFon → YOTA data-SIM switch with both lines already registered.
+
+1. What HyperOS may be doing that the port is missing
+
+The Android snapshot proves the end state. It cannot tell whether the modem restored that state on boot, whether QCRIL explicitly enabled the second stack, or whether the Android radio stack provisioned the second GW session itself.
+
+Question	What would settle it on this phone
+Does the modem already have secondary GW provisioned?	Read UIM 0x002F before and after the YOTA enable. Decode TLV 0x10, especially the secondary GW index at offset 4, and resolve it to the slot-2 USIM AID. Capture UIM 0x0038 requests and replies. If the mapping is already present before the AP sends a provisioning request, the port should accept that mapping on readback.
+Does Android enable a second logical modem or change standby mode?	Look for SET_NUM_OF_LIVE_MODEMS / SET_MODEMS_CONFIG, ENABLE_MODEM, and ENABLE_UICC_APPLICATIONS in the radio log. At QMI level, capture NAS 0x004B and 0x005C if present, plus 0x007C subscription info on both bound clients. Also retain other successful modem configuration writes before YOTA comes into service. AOSP documents the HAL operations, but the vendor implementation decides which modem requests they produce. 
+Git at Google
++2
+
+Does Android bind a second NAS client, or use another NAS instance?	Record the NAS service instance and both QRTR endpoints for each client. Look for NAS 0x0045 with 01 01 00 01, its successful reply, and the subsequent 0x0024 serving-system traffic on the same client. If the RIL uses two server instances, preserve that distinction. If YOTA reaches service before any 0x0022 automatic-register request, the modem acquired service on its own during that transition. 
+github.com
++2
+
+Does Android use DSD for the second line?	Trace all DSD 0x2A messages across both experiments. Compare what appears when YOTA is enabled with what appears only when the data SIM changes. A DSD status query or indication after registration is evidence of monitoring. A successful DSD write during setPreferredDataModem is a candidate for the data-selection sequence. The exact DDS request ID and payload on this build remain unverified. 
+freedesktop.org
++2
+
+The first comparison I’d make is UIM secondary GW present + NAS secondary subscription active, on HyperOS versus on the port. If 0x0038 succeeds and the secondary GW index matches slot 2 on both systems, but bound NAS 0x007C reports inactive only on the port, investigate second-stack enablement and modem configuration before adding another NAS registration request. If the port reports the subscription active and searching, compare bound NAS selection preferences, reject information, and serving-system transitions instead.
+
+Android’s subId=3, simSlotIndex=1, and cardId=2 are framework identifiers. Carry them alongside the QMI identities in your notes. The new evidence also makes isEmbedded=0 a reason to inspect physical slot / port / isEuicc reporting, rather than a reason to change UIM session type. Check GET_SIM_SLOTS_STATUS and the UICC slot dump for isEuicc, active port, logical slot, and EID availability. AOSP reports eUICC capability through slot status separately from the subscription record. 
+source.android.google.cn
++2
+
+2. Capture the working sequence over ADB
+First pass — timestamps, HAL events, and before/after state
+
+Run these on your Mac. Start the live logger before touching the SIM settings.
+
+Bash
+mkdir -p hyperos-dsds
+adb logcat -b radio -b main -b system -d -v epoch > hyperos-dsds/before.log
+adb logcat -b radio -b main -b system -v epoch -T 1 > hyperos-dsds/live.log
+
+In a second terminal, save a snapshot before and after each transition, using a different phase value each time:
+
+Bash
+phase=before-yota-enable
+adb shell dumpsys telephony.registry > "hyperos-dsds/$phase.registry.txt"
+adb shell dumpsys isub > "hyperos-dsds/$phase.isub.txt"
+adb shell dumpsys phone > "hyperos-dsds/$phase.phone.txt"
+adb shell settings get global multi_sim_data_call > "hyperos-dsds/$phase.dds.txt"
+
+Use adb shell log -t DSDS_CAPTURE YOTA_ENABLE immediately before enabling YOTA and adb shell log -t DSDS_CAPTURE DDS_TO_YOTA before switching data. After each transition, wait for the state to settle and take another snapshot. During the DDS run, generate a small amount of traffic over cellular so you capture internet data-call setup rather than only a preference change. An airplane-mode off transition with both lines enabled is a useful third run for registration order. An early-boot capture is needed to distinguish boot-time writes from state already established by the time ADB connects. 
+developer.android.com
++2
+
+Filter the saved logs on the host:
+
+Bash
+rg -in 'DSDS_CAPTURE|RILJ|RadioConfig|QCRIL|QMI_CCI|UiccController|UiccSlot|PhoneSwitcher|DataNetworkController|SET_NUM_OF_LIVE_MODEMS|SET_MODEMS_CONFIG|ENABLE_MODEM|ENABLE_UICC_APPLICATIONS|GET_SIM_SLOTS_STATUS|SET_SIM_SLOTS_MAPPING|SET_PREFERRED_DATA_MODEM|SETUP_DATA_CALL|DEACTIVATE_DATA_CALL|NETWORK_STATE_CHANGED|QMI_(UIM|NAS|DSD|WDS|PDC)' hyperos-dsds/live.log
+
+Look for the request and response with the same HAL serial, [PHONE0] / [PHONE1], the PhoneSwitcher preferred modem change, and the resulting service state. In telephony.registry, track mServiceState for both phones, the active/default data subscription where printed, and the data connection state. A generic “default sub updated to 3” is weaker evidence for DDS than the explicit preferred-data event plus the new internet data call. dumpsys is useful for the snapshots and whatever local history the build retains. It cannot recover QMI payloads the logger never recorded.
+
+Second pass — get QMI payloads
+
+On the phone, enter adb shell, then su, and inventory what HyperOS actually exposes:
+
+Bash
+ps -A | grep -Ei 'qcril|rild|radio|qmi|diag|netmgr|data'
+service list | grep -Ei 'radio|phone|isub'
+command -v lshal >/dev/null && lshal | grep -Ei 'radio|qti'
+command -v qrtr-lookup || ls /vendor/bin/qrtr-lookup /odm/bin/qrtr-lookup 2>/dev/null
+ls -l /dev/diag /vendor/bin/diag_mdlog /odm/bin/diag_mdlog 2>/dev/null
+ls -ld /sys/kernel/debug/ipc_logging /d/ipc_logging \
+       /sys/kernel/tracing/events/qrtr /sys/kernel/debug/tracing/events/qrtr 2>/dev/null
+for d in /sys/kernel/debug/ipc_logging /d/ipc_logging; do
+    [ -d "$d" ] || continue
+    find "$d" -maxdepth 2 -type f | grep -Ei 'qmi|qrtr|ipc.router|glink'
+done
+
+Use the available routes in this order:
+
+Vendor QMI logs or IPC logs with payloads. If you find qmi* IPC logging directories, take bounded snapshots of their log files before and after the transition. A log_cont entry, if exposed, may block. Check that the output includes direction, service/client identity, message ID, transaction, and bytes. qrtr-lookup supplies the service/version/instance → node/port map. The Android common kernel’s upstream qrtr tracepoints record nameservice events, so an events/qrtr directory alone does not give a payload capture. Ordinary tcpdump -i any is also the wrong layer for AF_QIPCRTR traffic. 
+Git at Google
++2
+
+Trace the radio process’s QRTR socket calls. If an Android-compatible strace is available and the build permits attachment, this is a direct way to get live request and response bytes without changing modem configuration. Use the actual QCRIL/vendor radio PID from ps, and include the data-service PID if it owns DSD/WDS. Start the trace before the toggle.
+
+Bash
+# Inside the root shell. Replace 1234 with the radio process PID.
+umask 077
+strace -f -ttt -yy -xx -s 4096 -e trace=%network -p 1234 \
+    -o /data/local/tmp/hyperos-radio-qrtr.log
+
+Stop the tracer with Ctrl-C after the test, then copy the trace with adb exec-out su -c 'cat /data/local/tmp/hyperos-radio-qrtr.log' > hyperos-dsds/qrtr.log. Look for AF_QIPCRTR and sendto/sendmsg/recvfrom/recvmsg. If the library uses read and write on connected sockets, add those calls and isolate the relevant file descriptors. If you see only Binder traffic, trace the vendor process that actually owns the QMI socket. If attachment is denied, use the vendor logging route. 
+Linux manual page
++1
+
+DIAG/QXDM for an early-boot or modem-side capture. If HyperOS includes diag_mdlog, check that binary’s help and the existing init/logkit configuration. Use a vendor-supported mask and a private output directory. In QXDM/QCAT, look for QMI transport records such as QMI_MCS_QCSI_PKT (0x1544), and whichever matching AP/client-side records the build emits. Confirm the capture sees a known operation in both directions, for example UIM Get Card Status or WDS Start Network, before relying on an absent event. LTE NAS OTA Attach Accept helps confirm radio acquisition. It does not show the AP’s QMI bind, provisioning, or DDS request. Exact logger flags, supported masks, and boot-time logging availability on this HyperOS build remain unverified. 
+GitHub
++1
+
+Packet shortlist
+
+For raw QRTR QMI, keep the first seven bytes and the TLVs. The service is identified by the endpoint map. Match request and response by client endpoint, server endpoint, transaction, and message ID. Record response TLV 0x02 as result,error, both LE16. Preserve timestamps so you can place the first YOTA registration relative to each successful configuration change. 
+www.freedesktop.org
++2
+
+Service	IDs and fields to retain
+UIM 0x0B	0x0047 slot mapping and eUICC flag, 0x0046 if the mapping is changed, 0x002F and card-status indication 0x0032 for the GW indices and USIM state, 0x0038 session type/activate/slot/AID and result. Keep before/after values of both GW indices.
+NAS 0x03	0x0045 client bind and result, 0x0003 indication registration, 0x004B/0x005C standby preference, 0x007C subscription active, 0x0033/0x0034 selection preferences, 0x0022 explicit automatic registration if present, 0x0024 serving system, 0x004D/0x004E system info and SIM reject. Keep the first YOTA registered event and the immediately preceding operations.
+DSD 0x2A	Keep every request, response, and indication during the two transitions. Compare subscription-related TLVs against the HAL SET_PREFERRED_DATA_MODEM timestamp. Keep unknown IDs and raw TLVs so you can identify the vendor operation without assuming a DDS message number.
+WDS 0x01	0x00A2 endpoint/interface/mux, 0x00AF subscription binding, 0x00B0 readback if used, 0x004D IP family, 0x0020 Start Network and packet handle or call-end reason, 0x0021 stop, and 0x0022 packet-service status. Distinguish the internet APN/profile from an IMS call on another mux.
+Boot configuration	If you can capture from modem bring-up, also retain DMS operating-mode changes and PDC 0x24 selection/activation traffic before both lines come up. A change that occurs only on cold boot will be invisible in a SIM toggle.
+
+NAS and UIM IDs above come from libqmi and the public Gobi definitions. The QRTR survey matters because the same numeric message ID can identify different operations in different services. 
+chromium.googlesource.com
++5
+
+3. What to inspect under /vendor and /data
+
+Read properties, init configuration, active processes, and file inventory first. These can tell you which radio service and modem configuration are selected and where its logs go.
+
+Bash
+# Inside the root shell
+getprop | grep -Ei '^\[(gsm\.|[^]]*(multisim|dsds|dsda|sim_slots|mcfg|qcril|baseband|qmi|dsd))'
+grep -RinE 'qcril|rild|diag_mdlog|qti-logkit|modem_config|mcfg|multisim|dsds|dsda' \
+    /vendor/etc/init /odm/etc/init /system_ext/etc/init /vendor/etc/vintf 2>/dev/null
+
+for d in /vendor/radio /odm/radio /data/vendor/radio /data/vendor/qti-logkit \
+         /vendor/firmware_mnt/image/modem_pr /vendor/firmware_mnt/verinfo; do
+    [ -d "$d" ] && find "$d" -maxdepth 3 -type f
+done
+
+Candidates worth checking are /vendor/radio/qcril_database/qcril.db, /data/vendor/radio/qcril.db, /data/vendor/radio/modem_config/, and /vendor/firmware_mnt/image/modem_pr/mcfg/configs/. AOSP-published Qualcomm device init scripts show those paths on older devices. The inventory above tells you what this Xiaomi uses. If a DB exists, inspect its schema read-only. For carrier/modem profiles, the active PDC configuration per subscription is stronger evidence than the presence of candidate MBN files. Save the build fingerprint and baseband version with the trace so the comparison survives firmware updates.
+
+The smallest capture that can change the port is one YOTA enable trace with the secondary GW index, secondary NAS active flag, and first 250-11 registration all timestamped. Then use the DDS-only trace to learn which additional messages are needed for YOTA internet data. Before posting either trace publicly, redact ICCID, IMSI, EID, IMEI, phone numbers, and raw identity/APDU payloads while retaining service, message, transaction, result, slot, and PLMN.

@@ -1,0 +1,223 @@
+# Xiaomi 17 dual-SIM source audit
+
+Research for the iOS 27.3 / 24C69 port, 31 December 2026.
+
+## Project evidence
+
+- Read `live122.txt`, `mpss-dual12.c`, and `cellular-dualui2.m` directly from the supplied workspace copies. Both source files matched the corresponding files at project commit `99a6f01` byte for byte.
+- Read the two prior answers and the boot history at that commit. The answers are hypotheses where they disagree with the protocol definitions or the new run.
+- Compared the public QMI field definitions with the actual byte arrays and decoded the retained NAS serving-system indication. The attachment does not include a successful UIM provisioning reply or a confirmed secondary NAS binding.
+- Checked the iOS 26 declarations, the 24B156 OneiOS notes, and the 24C69 class layout recorded in Preferences. The individual Limneos headers required human verification. I did not inspect a 24C69 SettingsCellularUI binary, run stock iOS, or query the Xiaomi modem.
+- Checked GitHub directory or tree metadata for the port, iOS 26 headers, qcom-band-menu, wwand and Osmocom. Tried the runtime-header framework and request names listed in the answer, including the missing Quick Switch and Dynamic SIM request headers. The stock firmware listing was checked for the build number. The IPSW was not downloaded.
+
+## Sources read directly
+
+- [Port repository](https://github.com/Ilya0khiriv/ios27-pudding-port)
+- [boot/README.md](https://raw.githubusercontent.com/Ilya0khiriv/ios27-pudding-port/99a6f01/boot/README.md)
+- [DEVICE.md](https://raw.githubusercontent.com/Ilya0khiriv/ios27-pudding-port/99a6f01/DEVICE.md)
+- [patches-arena-2026-12-31/arena_dualui_full.txt](https://raw.githubusercontent.com/Ilya0khiriv/ios27-pudding-port/99a6f01/patches-arena-2026-12-31/arena_dualui_full.txt)
+- [patches-arena-2026-12-31/arena_esim_dual_full.txt](https://raw.githubusercontent.com/Ilya0khiriv/ios27-pudding-port/99a6f01/patches-arena-2026-12-31/arena_esim_dual_full.txt)
+- [patches-arena-2026-12-31/cellular-dual2-2026-12-31.m](https://raw.githubusercontent.com/Ilya0khiriv/ios27-pudding-port/99a6f01/patches-arena-2026-12-31/cellular-dual2-2026-12-31.m)
+- [patches-arena-2026-12-31/mpss-dual12-2026-12-31.c](https://raw.githubusercontent.com/Ilya0khiriv/ios27-pudding-port/99a6f01/patches-arena-2026-12-31/mpss-dual12-2026-12-31.c)
+- [data/qmi-service-uim.json](https://raw.githubusercontent.com/linux-mobile-broadband/libqmi/main/data/qmi-service-uim.json)
+- [data/qmi-service-nas.json](https://raw.githubusercontent.com/linux-mobile-broadband/libqmi/main/data/qmi-service-nas.json)
+- [data/qmi-service-wds.json](https://raw.githubusercontent.com/linux-mobile-broadband/libqmi/main/data/qmi-service-wds.json)
+- [data/qmi-service-dms.json](https://raw.githubusercontent.com/linux-mobile-broadband/libqmi/main/data/qmi-service-dms.json)
+- [data/qmi-service-dsd.json](https://raw.githubusercontent.com/linux-mobile-broadband/libqmi/main/data/qmi-service-dsd.json)
+- [data/qmi-common.json](https://raw.githubusercontent.com/linux-mobile-broadband/libqmi/main/data/qmi-common.json)
+- [src/libqmi-glib/qmi-enums-uim.h](https://raw.githubusercontent.com/linux-mobile-broadband/libqmi/main/src/libqmi-glib/qmi-enums-uim.h)
+- [src/libqmi-glib/qmi-enums-nas.h](https://raw.githubusercontent.com/linux-mobile-broadband/libqmi/main/src/libqmi-glib/qmi-enums-nas.h)
+- [src/libqmi-glib/qmi-enums.h](https://raw.githubusercontent.com/linux-mobile-broadband/libqmi/main/src/libqmi-glib/qmi-enums.h)
+- [src/qmicli/qmicli-uim.c](https://raw.githubusercontent.com/linux-mobile-broadband/libqmi/main/src/qmicli/qmicli-uim.c)
+- [src/qmicli/qmicli-nas.c](https://raw.githubusercontent.com/linux-mobile-broadband/libqmi/main/src/qmicli/qmicli-nas.c)
+- [GobiConnectionMgmt/GobiConnectionMgmtAPIEnums.h](https://raw.githubusercontent.com/E3V3A/libqmi/master/gobi-api/GobiAPI_2013-07-31-1347/GobiConnectionMgmt/GobiConnectionMgmtAPIEnums.h)
+- [GobiConnectionMgmt/GobiConnectionMgmtAPIStructs.h](https://raw.githubusercontent.com/E3V3A/libqmi/master/gobi-api/GobiAPI_2013-07-31-1347/GobiConnectionMgmt/GobiConnectionMgmtAPIStructs.h)
+- [Gobi3000Translation/Gobi3000TranslationNAS.cpp](https://raw.githubusercontent.com/E3V3A/libqmi/master/gobi-api/GobiAPI_2013-07-31-1347/Gobi3000Translation/Gobi3000TranslationNAS.cpp)
+- [qcom-band-menu subscription binding documentation](https://github.com/Fronsipswu/qcom-band-menu#subscription-binding)
+- [qcom-band-menu QRTR client implementation](https://raw.githubusercontent.com/Fronsipswu/qcom-band-menu/main/app/binary/qcom-bandlockd_v5-0-1.c)
+- [qcom-band-menu NAS session code](https://raw.githubusercontent.com/Fronsipswu/qcom-band-menu/main/app/binary/nas_session.c)
+- [qcom-band-menu Qmi.kt](https://raw.githubusercontent.com/Fronsipswu/qcom-band-menu/main/app/app/src/main/java/dev/qcom/bandmenu/network/Qmi.kt)
+- [wwand notes on QMI schema coverage](https://github.com/ddimension/wwand/blob/main/docs/qmi-beyond-libqmi.md)
+- [wwand NAS schema](https://raw.githubusercontent.com/ddimension/wwand/main/src-ucode/codec/schema/nas.uc)
+- [iDroid PR #3988](https://github.com/tiann/iDroid/pull/3988)
+- [iDroid #3988 patch](https://patch-diff.githubusercontent.com/raw/tiann/iDroid/pull/3988.patch)
+- [iDroid PR #4115](https://github.com/tiann/iDroid/pull/4115)
+- [iDroid #4115 files](https://github.com/tiann/iDroid/pull/4115/files)
+- [iDroid #4115 patch](https://patch-diff.githubusercontent.com/raw/tiann/iDroid/pull/4115.patch)
+- [vphone-cli PR #1397](https://github.com/Lakr233/vphone-cli/pull/1397)
+- [vphone-cli #1397 files](https://github.com/Lakr233/vphone-cli/pull/1397/files)
+- [vphone-cli #1397 patch](https://patch-diff.githubusercontent.com/raw/Lakr233/vphone-cli/pull/1397.patch)
+- [OneiOS 24B156 Add eSIM notes](https://github.com/akshaynexus/OneiOS/blob/main/docs/port-handoff/esim-settings.md)
+- [iOS 26 Runtime Headers repository](https://github.com/qingralf/iOS26-Runtime-Headers)
+- [PSUICellularController.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/PrivateFrameworks/SettingsCellularUI.framework/PSUICellularController.h)
+- [PSUISubscriptionContextMenusGroup.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/PrivateFrameworks/SettingsCellularUI.framework/PSUISubscriptionContextMenusGroup.h)
+- [PSUICellularPlanManagerCache.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/PrivateFrameworks/SettingsCellularUI.framework/PSUICellularPlanManagerCache.h)
+- [PSUICoreTelephonySubscriberCache.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/PrivateFrameworks/SettingsCellularUI.framework/PSUICoreTelephonySubscriberCache.h)
+- [PSUICoreTelephonyRegistrationCache.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/PrivateFrameworks/SettingsCellularUI.framework/PSUICoreTelephonyRegistrationCache.h)
+- [PSUICellularPlanListGroup.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/PrivateFrameworks/SettingsCellularUI.framework/PSUICellularPlanListGroup.h)
+- [PSUICellularDataPlanListGroup.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/PrivateFrameworks/SettingsCellularUI.framework/PSUICellularDataPlanListGroup.h)
+- [PSUICellularDataPlanDetailGroup.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/PrivateFrameworks/SettingsCellularUI.framework/PSUICellularDataPlanDetailGroup.h)
+- [PSUISIMSubgroup.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/PrivateFrameworks/SettingsCellularUI.framework/PSUISIMSubgroup.h)
+- [PSUICoreTelephonyCarrierBundleCache.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/PrivateFrameworks/SettingsCellularUI.framework/PSUICoreTelephonyCarrierBundleCache.h)
+- [CTCellularPlanManager.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/PrivateFrameworks/CellularPlanManager.framework/CTCellularPlanManager.h)
+- [CTCellularPlanItem.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/PrivateFrameworks/CellularPlanManager.framework/CTCellularPlanItem.h)
+- [CoreTelephonyClient.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/Frameworks/CoreTelephony.framework/CoreTelephonyClient.h)
+- [CTXPCServiceSubscriptionContext.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/Frameworks/CoreTelephony.framework/CTXPCServiceSubscriptionContext.h)
+- [CTXPCServiceSubscriptionInfo.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/Frameworks/CoreTelephony.framework/CTXPCServiceSubscriptionInfo.h)
+- [CTXPCContextInfo.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/Frameworks/CoreTelephony.framework/CTXPCContextInfo.h)
+- [CTXPCContexts.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/Frameworks/CoreTelephony.framework/CTXPCContexts.h)
+- [CTXPCSimStatusRequest.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/Frameworks/CoreTelephony.framework/CTXPCSimStatusRequest.h)
+- [CTXPCSimCommonResultResponse.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/Frameworks/CoreTelephony.framework/CTXPCSimCommonResultResponse.h)
+- [CTXPCEmbeddedSIMOnlyConfigRequest.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/Frameworks/CoreTelephony.framework/CTXPCEmbeddedSIMOnlyConfigRequest.h)
+- [CTXPCBooleanResponseMessage.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/Frameworks/CoreTelephony.framework/CTXPCBooleanResponseMessage.h)
+- [CTXPCGetIsNetworkSelectionMenuAvailableResponse.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/Frameworks/CoreTelephony.framework/CTXPCGetIsNetworkSelectionMenuAvailableResponse.h)
+- [CTXPCSimCommonNumberResultResponse.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/Frameworks/CoreTelephony.framework/CTXPCSimCommonNumberResultResponse.h)
+- [CTXPCAllowSimLockRequest.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/Frameworks/CoreTelephony.framework/CTXPCAllowSimLockRequest.h)
+- [CTXPCSimLockStateRequest.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/Frameworks/CoreTelephony.framework/CTXPCSimLockStateRequest.h)
+- [CTXPCRemainingPINRetriesRequest.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/Frameworks/CoreTelephony.framework/CTXPCRemainingPINRetriesRequest.h)
+- [CTXPCGetSystemConfigResponse.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/Frameworks/CoreTelephony.framework/CTXPCGetSystemConfigResponse.h)
+- [iOS 26.1 SettingsCellularUI index](https://developer.limneos.net/?framework=SettingsCellularUI.framework&ios=26.1)
+- [iOS 27.0 SettingsCellularUI index](https://developer.limneos.net/?framework=SettingsCellularUI.framework&ios=27.0)
+- [Theos PSSpecifier.h](https://github.com/theos/headers/blob/master/Preferences/PSSpecifier.h)
+- [Theos PSTableCell.h](https://github.com/theos/headers/blob/master/Preferences/PSTableCell.h)
+- [Apple Dual SIM behavior](https://support.apple.com/en-gb/109317)
+- [Xiaomi 17 global configuration, UK](https://www.mi.com/uk/product/xiaomi-17/specs/)
+- [Xiaomi 17 global configuration, Poland](https://www.mi.com/pl/product/xiaomi-17/specs/)
+- [Qualcomm SM8850 product brief](https://www.qualcomm.com/content/dam/qcomm-martech/dm-assets/documents/Snapdragon-8-Elite-Gen-5-SM8850-5-AC-Product-Brief.pdf)
+- [Android IRadioConfig](https://android.googlesource.com/platform/hardware/interfaces/+/0e36e1227eabad8758e6bb3356b5e6f620e65de2/radio/aidl/android/hardware/radio/config/IRadioConfig.aidl)
+- [QRTR library documentation](https://distributions.freedesktop.org/software/libqmi/libqrtr-glib/latest/)
+- [3GPP TS 31.103 ISIM, via ETSI](https://www.etsi.org/deliver/etsi_ts/131100_131199/131103/18.00.00_60/ts_131103v180000p.pdf)
+- [3GPP TS 31.102 USIM](https://3gpp-explorer.com/specification/31.102/)
+- [24C69 build listing](https://ipsw.me/install/iPhone17%2C1/24C69/)
+- [Osmocom QMI IDL version patch](https://github.com/osmocom/quectel-experiments/blob/master/0001-Patch-the-IDL-minor-and-tool-versions-to-match-those.patch)
+
+## Web pages opened or searched within
+
+- [GitHub - Ilya0khiriv/ios27-pudding-port: Xiaomi 17 (pudding) iOS 27.3 port: working changes on top of yechenan/ios27-xiaomi17-pudding · GitHub](https://github.com/Ilya0khiriv/ios27-pudding-port)
+- [https://github.com/Ilya0khiriv/ios27-pudding-port/commit/99a6f01](https://github.com/Ilya0khiriv/ios27-pudding-port/commit/99a6f01) — web fetch unavailable
+- [https://github.com/Lakr233/vphone-cli/issues/1397](https://github.com/Lakr233/vphone-cli/issues/1397) — web fetch unavailable
+- [feat(cellular): simulate subscriber phone number and carrier profile by 0x241 · Pull Request #1397 · Lakr233/vphone-cli · GitHub](https://github.com/Lakr233/vphone-cli/pull/1397)
+- [GitHub - Lakr233/vphone-cli: Run a virtual iPhone on an Apple Silicon Mac. · GitHub](https://github.com/Lakr233/vphone-cli)
+- [https://github.com/linux-mobile-broadband/libqmi/blob/main/data/qmi-service-nas.json](https://github.com/linux-mobile-broadband/libqmi/blob/main/data/qmi-service-nas.json) — web fetch unavailable
+- [https://github.com/linux-mobile-broadband/libqmi/blob/main/data/qmi-service-uim.json](https://github.com/linux-mobile-broadband/libqmi/blob/main/data/qmi-service-uim.json) — web fetch unavailable
+- [libqmi/src/libqmi-glib/qmi-enums-uim.h at main · linux-mobile-broadband/libqmi · GitHub](https://github.com/linux-mobile-broadband/libqmi/blob/main/src/libqmi-glib/qmi-enums-uim.h)
+- [feat: Native cellular signal and Dual-SIM support (read-only) by duykhang020806 · Pull Request #3988 · tiann/iDroid · GitHub](https://github.com/tiann/iDroid/pull/3988)
+- [app, kernel: show the phone's SIM cards in iOS's status bar by duykhang020806 · Pull Request #4115 · tiann/iDroid · GitHub](https://github.com/tiann/iDroid/pull/4115)
+- [feat(cellular): simulate subscriber phone number and carrier profile by 0x241 · Pull Request #1397 · Lakr233/vphone-cli · GitHub](https://github.com/Lakr233/vphone-cli/pull/1397/files)
+- [OneiOS/docs/port-handoff/esim-settings.md at main · akshaynexus/OneiOS · GitHub](https://github.com/akshaynexus/OneiOS/blob/main/docs/port-handoff/esim-settings.md)
+- [wwand/docs/qmi-beyond-libqmi.md at main · ddimension/wwand · GitHub](https://github.com/ddimension/wwand/blob/main/docs/qmi-beyond-libqmi.md)
+- [qcom-band-menu/README.md at main · Fronsipswu/qcom-band-menu · GitHub](https://github.com/Fronsipswu/qcom-band-menu/blob/main/README.md)
+- [app, kernel: show the phone's SIM cards in iOS's status bar by duykhang020806 · Pull Request #4115 · tiann/iDroid · GitHub](https://github.com/tiann/iDroid/pull/4115/files)
+- [https://github.com/tiann/iDroid/issues/3988](https://github.com/tiann/iDroid/issues/3988) — web fetch unavailable
+- [data/qmi-service-nas.json - chromiumos/third_party/libqmi - Git at Google](https://chromium.googlesource.com/chromiumos/third_party/libqmi/%2B/master/data/qmi-service-nas.json)
+- [app, kernel: show the phone's SIM cards in iOS's status bar by duykhang020806 · Pull Request #4115 · tiann/iDroid · GitHub](https://github.com/tiann/iDroid/pull/4115) (find "#3988")
+- [feat(cellular): simulate subscriber phone number and carrier profile by 0x241 · Pull Request #1397 · Lakr233/vphone-cli · GitHub](https://github.com/Lakr233/vphone-cli/pull/1397/files) (find "copyCarrierBundleInfoForSlot")
+- [OneiOS/docs/port-handoff/esim-settings.md at main · akshaynexus/OneiOS · GitHub](https://github.com/akshaynexus/OneiOS/blob/main/docs/port-handoff/esim-settings.md) (find "setUpAddPlanGroup")
+- [gobi-api/GobiAPI_2013-07-31-1347/GobiConnectionMgmt/GobiConnectionMgmtAPIEnums.h - chromiumos/third_party/libqmi - Git at Google](https://chromium.googlesource.com/chromiumos/third_party/libqmi/%2B/master/gobi-api/GobiAPI_2013-07-31-1347/GobiConnectionMgmt/GobiConnectionMgmtAPIEnums.h) (find "eQMI_NAS_BIND")
+- [gobi-api/GobiAPI_2013-07-31-1347/GobiConnectionMgmt/GobiConnectionMgmtAPIEnums.h - chromiumos/third_party/libqmi - Git at Google](https://chromium.googlesource.com/chromiumos/third_party/libqmi/%2B/master/gobi-api/GobiAPI_2013-07-31-1347/GobiConnectionMgmt/GobiConnectionMgmtAPIEnums.h) (find "Bind client to a specific subscription")
+- [wwand/docs/qmi-beyond-libqmi.md at main · ddimension/wwand · GitHub](https://github.com/ddimension/wwand/blob/main/docs/qmi-beyond-libqmi.md) (find "subscription")
+- [app, kernel: show the phone's SIM cards in iOS's status bar by duykhang020806 · Pull Request #4115 · tiann/iDroid · GitHub](https://github.com/tiann/iDroid/pull/4115/files) (find "CellularCompat.m")
+- [feat(cellular): simulate subscriber phone number and carrier profile by 0x241 · Pull Request #1397 · Lakr233/vphone-cli · GitHub](https://github.com/Lakr233/vphone-cli/pull/1397/files) (find "CTXPCServiceSubscriptionContext")
+- [iOS 27.0 Runtime Headers - SettingsCellularUI](https://developer.limneos.net/?framework=SettingsCellularUI.framework&ios=27.0)
+- [iOS 26.1 Runtime Headers - SettingsCellularUI](https://developer.limneos.net/?framework=SettingsCellularUI.framework&ios=26.1)
+- [https://developer.limneos.net/?framework=SettingsCellularUI.framework&header=PSUICellularController.h&ios=27.3](https://developer.limneos.net/?framework=SettingsCellularUI.framework&header=PSUICellularController.h&ios=27.3) — web fetch unavailable
+- [iOS 27.0 Runtime Headers - SettingsCellularUI](https://developer.limneos.net/?framework=SettingsCellularUI.framework&ios=27.0) (find "PSUICellularController.h")
+- [iOS 27.0 Runtime Headers - SettingsCellularUI](https://developer.limneos.net/?framework=SettingsCellularUI.framework&ios=27.0) (find "PSSimStatusCache.h")
+- [iOS 27.0 Runtime Headers - SettingsCellularUI](https://developer.limneos.net/?framework=SettingsCellularUI.framework&ios=27.0) (find "PSUISubscriptionContextMenusGroup.h")
+- [https://github.com/E3V3A/libqmi/blob/master/gobi-api/GobiAPI_2013-07-31-1347/GobiConnectionMgmt/GobiConnectionMgmtAPIStructs.h](https://github.com/E3V3A/libqmi/blob/master/gobi-api/GobiAPI_2013-07-31-1347/GobiConnectionMgmt/GobiConnectionMgmtAPIStructs.h) — web fetch unavailable
+- [https://developer.limneos.net/?framework=CoreTelephony.framework&header=CTXPCSupportsDynamicSIMConfigurationResponse.h&ios=27.0](https://developer.limneos.net/?framework=CoreTelephony.framework&header=CTXPCSupportsDynamicSIMConfigurationResponse.h&ios=27.0) — web fetch unavailable
+- [iOS 27.0 Runtime Headers](https://developer.limneos.net/?framework=SettingsCellularUI.framework&header=PSUICellularController.h&ios=27.0)
+- [iOS 27.0 Runtime Headers](https://developer.limneos.net/?framework=SettingsCellularUI.framework&header=PSUISubscriptionContextMenusGroup.h&ios=27.0)
+- [iOS 27.0 Runtime Headers - SettingsCellularUI](https://developer.limneos.net/?framework=SettingsCellularUI.framework&ios=27.0) (find "PSUICellularPlanManagerCache")
+- [iOS 27.0 Runtime Headers - SettingsCellularUI](https://developer.limneos.net/?framework=SettingsCellularUI.framework&ios=27.0) (find "PSUICellularPlanList")
+- [data/qmi-service-nas.json - chromiumos/third_party/libqmi - Git at Google](https://chromium.googlesource.com/chromiumos/third_party/libqmi/%2B/master/data/qmi-service-nas.json) (find "Initiate Network Register")
+- [https://chromium.googlesource.com/chromiumos/third_party/libqmi/%2B/master/gobi-api/GobiAPI_2013-07-31-1347/GobiConnectionMgmt/GobiConnectionMgmtAPIStructs.h](https://chromium.googlesource.com/chromiumos/third_party/libqmi/%2B/master/gobi-api/GobiAPI_2013-07-31-1347/GobiConnectionMgmt/GobiConnectionMgmtAPIStructs.h) — web fetch unavailable
+- [iOS 27.0 Runtime Headers](https://developer.limneos.net/?framework=SettingsCellularUI.framework&header=PSUICellularPlanManagerCache.h&ios=27.0)
+- [GitHub - qingralf/iOS26-Runtime-Headers: iOS26 runtime headers · GitHub](https://github.com/qingralf/iOS26-Runtime-Headers)
+- [radio/aidl/android/hardware/radio/config/IRadioConfig.aidl - platform/hardware/interfaces - Git at Google](https://android.googlesource.com/platform/hardware/interfaces/%2B/0e36e1227eabad8758e6bb3356b5e6f620e65de2/radio/aidl/android/hardware/radio/config/IRadioConfig.aidl)
+- [quectel-experiments/0001-Patch-the-IDL-minor-and-tool-versions-to-match-those.patch at master · osmocom/quectel-experiments · GitHub](https://github.com/osmocom/quectel-experiments/blob/master/0001-Patch-the-IDL-minor-and-tool-versions-to-match-those.patch) (find "network_access_service_v01.h")
+- [https://github.com/Ilya0khiriv/ios27-pudding-port/blob/99a6f01/boot/README.md](https://github.com/Ilya0khiriv/ios27-pudding-port/blob/99a6f01/boot/README.md) — web fetch unavailable
+- [https://raw.githubusercontent.com/E3V3A/libqmi/master/gobi-api/GobiAPI_2013-07-31-1347/GobiConnectionMgmt/GobiConnectionMgmtAPIStructs.h](https://raw.githubusercontent.com/E3V3A/libqmi/master/gobi-api/GobiAPI_2013-07-31-1347/GobiConnectionMgmt/GobiConnectionMgmtAPIStructs.h) — web fetch unavailable
+- [https://raw.githubusercontent.com/linux-mobile-broadband/libqmi/main/data/qmi-service-nas.json](https://raw.githubusercontent.com/linux-mobile-broadband/libqmi/main/data/qmi-service-nas.json) — web fetch unavailable
+- [https://www.qualcomm.com/products/mobile/snapdragon/smartphones/snapdragon-8-series-mobile-platforms/snapdragon-8-elite-gen-5-mobile-platform](https://www.qualcomm.com/products/mobile/snapdragon/smartphones/snapdragon-8-series-mobile-platforms/snapdragon-8-elite-gen-5-mobile-platform) — web fetch unavailable
+- [GitHub - qingralf/iOS26-Runtime-Headers: iOS26 runtime headers · GitHub](https://github.com/qingralf/iOS26-Runtime-Headers) (find "System")
+- [Xiaomi 17 Specs, Features | Xiaomi UK](https://www.mi.com/uk/product/xiaomi-17/specs/) (find "nano SIM + eSIM")
+- [https://github.com/Fronsipswu/qcom-band-menu/blob/main/app/binary/nas_session.c](https://github.com/Fronsipswu/qcom-band-menu/blob/main/app/binary/nas_session.c) — web fetch unavailable
+- [data/qmi-service-nas.json - chromiumos/third_party/libqmi - Git at Google](https://chromium.googlesource.com/chromiumos/third_party/libqmi/%2B/master/data/qmi-service-nas.json) (find "Get System Selection Preference")
+- [data/qmi-service-nas.json - chromiumos/third_party/libqmi - Git at Google](https://chromium.googlesource.com/chromiumos/third_party/libqmi/%2B/master/data/qmi-service-nas.json) (find "Signal Info")
+- [Using Dual SIM with an eSIM – Apple Support (UK)](https://support.apple.com/en-gb/109317) (find "one cellular data")
+- [https://github.com/qingralf/iOS26-Runtime-Headers/tree/master/PrivateFrameworks/SettingsCellularUI.framework](https://github.com/qingralf/iOS26-Runtime-Headers/tree/master/PrivateFrameworks/SettingsCellularUI.framework) — web fetch unavailable
+- [https://github.com/qingralf/iOS26-Runtime-Headers/blob/master/Frameworks/CoreTelephony.framework/CTXPCSimCommonResultResponse.h](https://github.com/qingralf/iOS26-Runtime-Headers/blob/master/Frameworks/CoreTelephony.framework/CTXPCSimCommonResultResponse.h) — web fetch unavailable
+- [https://github.com/qingralf/iOS26-Runtime-Headers/blob/master/Frameworks/CoreTelephony.framework/CTXPCEmbeddedSIMOnlyConfigRequest.h](https://github.com/qingralf/iOS26-Runtime-Headers/blob/master/Frameworks/CoreTelephony.framework/CTXPCEmbeddedSIMOnlyConfigRequest.h) — web fetch unavailable
+- [qcom-band-menu/README.md at main · Fronsipswu/qcom-band-menu · GitHub](https://github.com/Fronsipswu/qcom-band-menu/blob/main/README.md) (find "Binding is socket-scoped")
+- [headers/Preferences/PSSpecifier.h at master · theos/headers · GitHub](https://github.com/theos/headers/blob/master/Preferences/PSSpecifier.h) (find "preferenceSpecifierNamed")
+- [https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/PrivateFrameworks/SettingsCellularUI.framework/PSUICellularController.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/PrivateFrameworks/SettingsCellularUI.framework/PSUICellularController.h) — web fetch unavailable
+- [https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/PrivateFrameworks/SettingsCellularUI.framework/PSUISubscriptionContextMenusGroup.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/PrivateFrameworks/SettingsCellularUI.framework/PSUISubscriptionContextMenusGroup.h) — web fetch unavailable
+- [https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/PrivateFrameworks/SettingsCellularUI.framework/PSUICellularPlanManagerCache.h](https://raw.githubusercontent.com/qingralf/iOS26-Runtime-Headers/master/PrivateFrameworks/SettingsCellularUI.framework/PSUICellularPlanManagerCache.h) — web fetch unavailable
+- [pdp.aliexpress-media.com](https://pdp.aliexpress-media.com/product/description/pc/v2/en_US/desc.htm?key=Sd28b68d29db64db59935b527824e267aG.zip&productId=1005011676662493&sellerId=6158788519&token=219eada4ab5fca1eacde907bb0dd2f52)
+- [https://github.com/Fronsipswu/qcom-band-menu/blob/main/app/binary/qcom-bandlockd_v5-0-1.c](https://github.com/Fronsipswu/qcom-band-menu/blob/main/app/binary/qcom-bandlockd_v5-0-1.c) — web fetch unavailable
+- [](https://www.qualcomm.com/content/dam/qcomm-martech/dm-assets/documents/Snapdragon-8-Elite-Gen-5-SM8850-5-AC-Product-Brief.pdf)
+
+## Web search queries
+
+### Project and iOS
+
+- `github Ilya0khiriv ios27-pudding-port 99a6f01 Qualcomm SM8850 Xiaomi 17 DSDS eSIM`
+- `github iDroid #3988 #4115 CellularCompat.m idroid-cellular.m STTelephonyStateProvider iOS Cellular`
+- `Lakr233 vphone-cli #1397 CellularCompat PSSimStatusCache PSUICellularController SettingsCellularUI iOS 26 runtime headers`
+- `"idroid-cellular.m" iDroid CellularCompat #3988 #4115`
+- `"PSUICellularController" "PSSimStatusCache" "Cellular" iOS runtime headers`
+- `iDroid iOS Android port github PR 3988 4115 CellularCompat iDroid github`
+- `"PSUISubscriptionContextMenusGroup" OR "PSUICellularDataPlanDetail" OR "CTXPCSimCommonResultResponse"`
+- `"PSUICellularController" "setUp" SettingsCellularUI iOS "Subscriptions" class dump`
+- `"CTXPCSimStatusRequest" "CTXPCSimCommonResultResponse" CoreTelephony headers`
+- `"PSUICellularController.h" "SettingsCellularUI"`
+- `iOS 26 Runtime Headers CoreTelephony SettingsCellularUI GitHub classdump iOS 27 PSSimStatusCache`
+- `"PSUISubscriptionContextMenusGroup" iOS SettingsCellularUI`
+- `"CTXPCEmbeddedSIMOnlyConfigRequest" OR "CTXPCGetQuickSwitchContextResponse"`
+- `"CTXPCSimCommonResultResponse" CoreTelephony Objective C interface headers`
+- `"PSUICellularController" "setUpSubscription" OR "setUpSim" OR "setUpDataPlan"`
+- `24C69 iOS 27.3 ipsw dyld shared cache iPhone 16 Pro ipsw.me SettingsCellularUI`
+- `"PSSimStatusCache" "subscriptionsInUse" iOS Settings Cellular`
+- `"QuickSwitchContext" "CoreTelephony" CTXPC`
+- `PSSpecifier preferenceSpecifierNamed target set get detail cell edit PSGroupCell PSTitleValueCell iOS Preferences header`
+- `"PSSimStatusCache.h" "PSSimStatusCache" "TelephonyPreferences" OR "Preferences"`
+- `"deviceIsDualSIMCapableAndPlansExist" OR "setUpSubscriptionContextMenusGroup" OR "PSUICellularPlanListGroup"`
+- `apple support use dual sim esim both phone numbers one cellular data network at a time`
+
+### QMI and hardware
+
+- `libqmi qmi-enums-uim.h QMI_UIM_SESSION_TYPE_SECONDARY_GW Change Provisioning Session qmi-service-uim.json`
+- `libqmi qmi-service-nas.json Bind Subscription 0x0045 WDS Bind Subscription 0x00AF Bind Mux Data Port qmi-service-wds`
+- `"NAS" "BIND_SUBSCRIPTION" "0x0045" Qualcomm network_access_service_v01`
+- `SM8850 Xiaomi 17 eSIM dual standby Xiaomi official DSDS HyperOS`
+- `"QMI_NAS_BIND_SUBSCRIPTION_REQ_MSG_V01" "network_access_service_v01.h"`
+- `"nas bind subscription" "get bind subscription" QMI Qualcomm`
+- `"qmi-service-nas.json" "0x0045" NAS`
+- `"Get Dual Standby Preference" "Set Dual Standby Preference" NAS QMI Qualcomm libqmi`
+- `Qualcomm "NAS_BIND_SUBSCRIPTION" QMI network_access_service_v01 github`
+- `QMI "Bind Subscription" NAS Qualcomm 0x00A2 0x0045`
+- `"network_access_service_v01.h" Qualcomm github qcril`
+- `"nas bind subscription" QMI NAS dual standby qmi enums CodeLinaro`
+- `"GobiConnectionMgmtAPIStructs.h" "NASBindSubscription"`
+- `"sNASBindSubscription" QMI Gobi Qualcomm`
+- `"NASBindSubscription" "Gobi"`
+- `Qualcomm "NAS_SET_DUAL_STANDBY_PREF" "nas_set_dual_standby_pref_req_msg_v01" code aurora ril`
+- `"QMI_NAS_BIND_SUBSCRIPTION" Qualcomm  "NAS_PRIMARY_SUBS"`
+- `NAS subscription bind QMI "0x0045" "0x01" dual sim modem`
+- `"nas_bind_subscription_req_msg_v01" qcril qti`
+- `"network_access_service_v01" github codeaurora proprietary qmi services`
+- `"Get Dual Standby Preference" "Active Subscription" QMI NAS modem`
+- `Android AOSP QMI RIL DSDS set modem stack enable logical modem enableModem get phone capability simultaneous dual sim setNumOfLiveModems`
+- `Quacomm Snapdragon 8 Elite Gen 5 X85 dual SIM dual standby Snapdragon 17 eSIM Xiaomi official nano SIM eSIM`
+- `Sierra wireless QMI Gobi GobiConnectionMgmtAPIStructs.h NASBindSubscriptionRequest_SubscriptionType eQMINASSubscriptionType`
+- `QMI QCMAP libqrtr-glib qmi QRTR qmi client socket QMUX modem QRTR source`
+- `Xiaomi 17 Snapdragon 8 Elite Gen 5 X85 modem dual SIM eSIM Qualcomm specs SM8850`
+- `Qualcomm QMI DSD Switch DDS Get Current DDS 0x0027 0x0028 data subscription default dual SIM QMI id`
+- `Quacomm QMI NAS dual standby preference SM8850 Android radio set active subscriptions QMI UIM Change provisioning DSDS NAS DSD HyperOS`
+- `Xiaomi pudding SM8850 HyperOS qcril qmi modem capture dual SIM "QMI"`
+- `"qmi-service-uim.json" "Index GW Secondary" libqmi UIM Card Status`
+- `3GPP TS 31.103 ISIM IMS 31.102 USIM LTE USIM application 3GPP ETSI`
+- `libqmi qmicli-uim.c print Secondary GW session doesn't exist '+ 1' Get Card Status`
+- `Qualcomm qmi NAS DSD QMI_DSD_SWITCH_DDS_REQ_V01 datasystemdetermination_v01`
+

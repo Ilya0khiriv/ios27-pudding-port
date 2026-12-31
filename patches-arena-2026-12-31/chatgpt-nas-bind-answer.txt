@@ -1,0 +1,67 @@
+# ChatGPT answer — 2026-12-31T17:37:15.187Z
+# https://chatgpt.com/c/6b36787f-2dd4-83ed-b30c-411947f6d85a
+# model: 6.2 Sol Work
+
+Keep NAS Bind Subscription at 01 01 00 01 for secondary. QMI result=1, error=1 means MalformedMessage. I found the Qualcomm-generated NAS encoder, and it independently confirms the Gobi and qcom-band-menu encoding. The best next test is a primary bind with the same encoder on a fresh client, alongside a read of the modem’s active-subscriptions mask. Those two checks distinguish a packet or client-path problem from a secondary-stack problem. 
+GitHub
++2
+ Qualcomm NAS encoder
+
+A. Exact bytes and meaning of the error
+
+Qualcomm’s generated nas_bind_subscription_req_msg_data_v01 encodes mandatory TLV 0x01 as QMI_IDL_1_BYTE_ENUM. The C struct uses an enum, but the wire field is one byte. Gobi defines the same values. qcom-band-menu sends a four-byte complete TLV: it initializes {1, 1, 0, 0} and puts sim - 1 in the final byte. Its secondary monitoring client sends that bind immediately after connecting its QRTR socket. The public QCRIL code also uses separate NAS and DMS enums when binding the same line. 
+GitHub
++1
+ Qualcomm NAS header · QCRIL bind code · QRTR implementation
+
+Request	Primary TLV	Secondary TLV
+NAS 0x0045	01 01 00 00	01 01 00 01
+DMS 0x0054	01 04 00 01 00 00 00	01 04 00 02 00 00 00
+WDS 0x00AF	01 04 00 01 00 00 00	01 04 00 02 00 00 00
+
+For NAS, 01 01 00 02 selects tertiary in the verified schema. The four-byte scalar encodings are for services such as DMS and WDS. I would test a different NAS width only if the stock HyperOS capture or an IDL from this firmware shows one. 
+GitHub
++1
+
+Verify the complete datagram immediately before qrtr_send(). For example, with transaction 0x0046, the secondary request and your reported failure should look like this:
+
+Plain text
+TX  00 46 00 45 00 04 00  01 01 00 01
+RX  02 46 00 45 00 07 00  02 04 00 01 00 01 00
+
+The QMI header’s payload length is 4, the TLV value length is 1, and the whole QRTR request is 11 bytes. Match the response on the same local client, remote endpoint, transaction, and message ID. The result TLV decodes as failure 1, error 1 (MalformedMessage). InvalidArgument is 48, IncompatibleState is 90, NotSupported is 94, and NoSubscription is 95. The advertised bit confirms that NAS lists 0x0045. The error code alone does not identify which validation failed or establish that the secondary subscription is inactive. 
+www.freedesktop.org
++3
+
+B. What to try, in order
+
+Run two fresh-client controls. Use one new NAS QRTR client for primary 01 01 00 00 and a separate one for secondary 01 01 00 01. Make bind the first NAS request on each. Keep capability discovery on your existing probe client. Log QRTR service/version/instance, local port, remote node/port, and the complete frames. If NAS publishes more than one modem-side endpoint, record them all and compare with the stock endpoint selection. The public QCRIL code binds during client initialization, before its NAS initialization routine. That supports the fresh-client test. I found no documented requirement that 0x0045 must be the first message, or that the line must already be registered. A prior 0x001E is therefore a variable to eliminate, not an established cause. QCRIL initialization and bind
+
+Read NAS 0x005C on the existing working NAS path. This is an empty request. The Qualcomm encoder exposes an important field beyond the older Gobi table. In a successful response, optional TLV 0x15 is a little-endian u64 active-subscriptions mask:
+
+0x005C readback	Meaning
+15 08 00 01 00 00 00 00 00 00 00	Primary active only
+15 08 00 03 00 00 00 00 00 00 00	Primary and secondary active
+No 0x15 TLV	Mask unavailable in this reply
+
+Also log standby mode from 0x10. TLV 0x12 is the subscription selected for single standby, so it cannot substitute for the mask. If supported, NAS Register Indications 0x0003 with payload 14 01 00 01 requests standby events. In the corresponding NAS 0x0047 indication, the mask is optional TLV 0x12, also LE64. These are device-level observations you can make while secondary bind is failing. Qualcomm NAS header · Response and indication encoders
+
+Use the two results to choose the next experiment.
+
+Result	Next experiment
+Primary and secondary both return 1/1	Check framing, endpoint selection, and reply matching. Send the same 11-byte bind from a separate QRTR diagnostic client on working HyperOS. If HyperOS accepts it, compare the actual TX bytes, endpoints, and client setup between operating systems.
+Primary succeeds, secondary returns 1/1, mask is 0x01	The modem has the slot-2 GW mapping but currently considers only primary active. Compare 0x005C and the YOTA enable sequence against HyperOS. The Qualcomm IDL defines an optional active mask in NAS Set Dual Standby Preference 0x004B, request TLV 0x14, LE64. Both bits are 14 08 00 03 00 00 00 00 00 00 00. Use the stock trace to decide whether to send that setter, including any accompanying standby-mode TLV. The field’s existence does not establish that this firmware uses it to enable the second stack.
+Primary succeeds, secondary returns 1/1, mask is 0x03	Both stacks are reported active. Compare the secondary bind on stock HyperOS with both lines in service, including whether stock uses a distinct NAS endpoint or establishes its client differently. Repeating UIM provisioning would add little evidence here.
+Secondary bind succeeds	Read 0x007C, 0x0024, and 0x004D on that same client. Check 0x007C TLV 0x11 for active state and 0x0024 for registration and serving PLMN. Observe first. If secondary is active and eligible but still unregistered, send one automatic 0x0022 on that bound client and read back again.
+
+A fresh-client secondary bind may be worth one retry after slot-2 app Ready and the active-mask transition, if those happen after the UIM mapping appears. A 0x0038 success plus secondary_gw=0x0100 already proves which USIM is provisioned. Neither value says when the NAS stack became active. Qualcomm standby and subscription codecs
+
+C. What you can read if NAS bind still fails
+
+An unbound NAS client gives you its default context. The public 0x0024, 0x004D, and 0x007C requests have no subscription selector. 0x004E is a System Info indication. Those messages can tell you what that client sees, but there is no portable way to ask them for YOTA by appending a slot byte. If the unbound client shows only MegaFon, YOTA’s registration remains unknown. An indication from a separately identified secondary instance, or a stock trace with a verified stack identity, can provide that attribution. Qualcomm NAS request definitions
+
+DSD gives you an independent packet-service view. The Qualcomm DSD encoder defines DSD service 0x2A, Bind Subscription 0x0027, secondary payload 01 04 00 02 00 00 00. On a fresh DSD client, if supported, confirm with empty 0x0028 and read response TLV 0x10 as LE32. Then query DSD Get System Status 0x0024 on the same client. That can corroborate secondary packet-system availability. It does not report NAS voice registration or prove that YOTA is serving. DMS 0x0054 likewise proves the DMS client accepted its binding. Qualcomm DSD encoder
+
+The same DSD source resolves the earlier DDS message-number question. It defines DSD 0x004F Get Current DDS, with response TLV 0x10 = subscription LE32, and DSD 0x004E Switch DDS. Use 0x004F as an optional readback. A DDS switch is a separate experiment from bringing the second NAS stack into service. Qualcomm DSD message IDs
+
+For the next boot, the four lines I’d retain are full primary bind TX/RX, full secondary bind TX/RX, 0x005C mode and mask, and the slot-2 USIM application state. The public Qualcomm sources and qcom-band-menu agree on the wire format. The cause of this SM8850 firmware’s rejection remains unverified until you have those controls or the equivalent stock trace.
