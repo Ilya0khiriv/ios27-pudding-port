@@ -1,0 +1,86 @@
+ARENA.AI ANSWER — modem IPA assert 'ipa_hal.c:9232:IPA Assert: status == GSI_STATUS_SUCCESS failed' after eSIM data session (same thread https://arena.ai/agent/01a2c8ba-9426-779b-b275-1246a85b5c54)
+Mode: Agent; model selector locked, auto-assigned model (not named by page). Attached: /tmp/live55.txt (strings of /tmp/live55.bin, 9,328 lines). Duration 6m 13s.
+
+================================================================================
+QUESTION
+================================================================================
+Same Xiaomi 17 (pudding, SM8850) iOS 27.3 port (repo https://github.com/Ilya0khiriv/ios27-pudding-port, modem driver drivers/board/mpss.c, host IPA driver drivers/board/ipa.c). Context: we forced the UIM logical slot 1 -> physical slot 2 (boot arg modem_sim_slot=2), provisioned the eUICC USIM as primary GW; the modem registered on YOTA (250-11) LTE and the data session came up (en1 10.170.43.127); real traffic flowed ("cell: so far 2499 packets to the modem, 5504 from it"). Then ~63 s after boot (about 40 s into the data session) the MODEM CRASHED, reproducibly on two boots (see attached live55.txt):
+  ipa55: watch +59 s ... GSI status 0x1, type irq 0, glob 0x1, gsi 0, error log 0x27018804; channels 2/2/2/2 (ours up) ... MODEM'S EE1: status 0x1, type 0, glob 0, gsi 0, error log 0
+  mpss: mwatch: +63080 ms: the modem's state 0x106 READY HANDOVER
+  mpss: mwatch: the modem wrote a crash reason: crash reason (item 421): ipa_hal.c:9232:IPA Assert: status == GSI_STATUS_SUCCESS failed
+  mpss: mwatch: +67820 ms: the modem's state 0x107 READY HANDOVER FATAL
+  mpss: 12: THE MODEM'S LAST WORDS (item 421, 256 bytes): "ipa_hal.c:9232:IPA Assert: status == GSI_STATUS_SUCCESS failed"
+  cell: NAS NOT REGISTERED, ? 0 dBm, 0 bars, network "", ... THE MODEM CRASHED   (no auto-restart)
+On the daily build with the physical SIM (MegaFon 250-2, same host IPA driver, same QMAP settings "wda: THE DATA FORMAT IS SET: link layer 2 (raw IP), aggregation up 5 down 5 (5: QMAP)") the phone ran 5 hours with thousands of packets and never crashed.
+
+Questions:
+1. What does this modem assert mean — Qualcomm modem firmware ipa_hal.c:9232 "IPA Assert: status == GSI_STATUS_SUCCESS failed" after ~40 s of data traffic — and why would the AP-side GSI show glob (CNTXT_GLOB_IRQ_STTS) = 0x1 at the same moment? Which GSI command in the modem IPA HAL returns a non-success status (channel start/reset/doorbell?), and what on the host side (our AP IPA/GSI channels 2/2/2/2: command, lan_rx, modem_tx, modem_rx per the log's channel state) could make it fail?
+2. Could our host ipa.c's GSI use (its channel programming / GSI interrupt handling / reading the GSI or EE1 registers in hakios_ipa55_watch every second — read-only) interfere with the modem's own GSI EE? Is there a known Qualcomm issue where the AP must NOT touch/program certain GSI registers (e.g. EE1, CNTXT, scratch) or must enable something for the modem IPA to work?
+3. Is the crash likely specific to the eSIM path (YOTA profile, the forced slot switch state on logical 1, the modem still thinking SIM1 is the eUICC?), or network-specific? What differs in the modem IPA behaviour between a physical SIM data session and an eUICC (eSIM) data session on the same network? Any known Qualcomm bug: modem IPA assert when UIM logical slot was switched with UIM Switch Slot (0x46) and data runs on the eUICC (e.g. modem's IPA/QMAP depends on UIM slot state)?
+4. Practical mitigations to try first (ranked): e.g. avoid the forced switch (dual-SIM layout A: physical on logical 1, eUICC provisioned as secondary GW on logical 2) — would data then run on the physical SIM (MegaFon) and avoid the crash? Or disable the modem IPA/QMAP aggregation (wda aggregation up/down: QMAP off = raw IP, link layer 1?), or avoid host IPA so_something, etc. Look at our ipa.c setup order (gsb/GSI channel start, IPA_UC or the IPA fw 5.5 setup) and whether the modem's own EE1 should be set up by us or by the modem.
+5. How to collect a modem ramdump / the modem's IPA error log to see which GSI command failed (is there a QMI IPA or a modem memory dump region we can read from the kernel after the FATAL state)?
+Be concise and concrete.
+
+IMPORTANT: be time-boxed and concise — at most ~15 tool calls (read the attached live55.txt and our ipa.c/mpss.c from the repo if needed), then WRITE THE FINAL ANSWER; do not loop; if something can't be verified, say so.
+
+================================================================================
+ANSWER
+================================================================================
+1) What the assert means, and the glob = 0x1
+
+The assert is in the modem's firmware, not your host ipa.c. ipa_hal.c:9232:IPA Assert: status == GSI_STATUS_SUCCESS failed is the modem's own IPA HAL wrapping a GSI command it issued to one of its own GSI channels (channel start/reset/stop/doorbell or event-ring op). The returned gsi_status was not GSI_STATUS_SUCCESS (0), so the modem stopped itself (0x106 READY HANDOVER → 0x107 FATAL). This is not your host driver's GSI failing — your host driver's GSI channels (2/2/2/2, "ours up", IPA errors 0/0/0) were healthy the whole time; the crash is the modem-side IPA hitting a bad GSI status on its own channel.
+
+Identical crash, same chip, confirmed precedent: melvincarroz/ios-hyper issue #22 — Xiaomi 17 Pro Max (popsicle/SM8850), iOS 27 hakios port, the exact same assert string (ipa_hal.c:9232:IPA Assert: status == GSI_STATUS_SUCCESS failed), modem dies, no service until reboot. The maintainer's diagnosis: "a command it gave to one of its own GSI channels failed, and it stopped itself." A Linux downstream log (qaz6750/linux-downstream #15) shows the same assert family firing on a channel-init op (ipa_hal.c:5890 ... Failed to initialize GSI channel: CHID 1 errval 5), so the failing op is a channel-lifecycle command (start/reset/init), not a data-path doorbell. Your log doesn't carry the errval/CHID, so which channel is unverified.
+
+glob (CNTXT_GLOB_IRQ_STTS) = 0x1: that's the AP-side (EE0) global GSI interrupt status. Your driver masks all GSI interrupts (gsi_interrupts_off(), ipa.c:396-407: all masks + CNTXT_GLOB_IRQ_EN + CNTXT_GSI_IRQ_EN = 0) and polls the rings instead. With the global IRQ enabled-bit off but the status bit settable, the hardware latches the status bit and nothing clears it. The flip 0→0x1 at +59 s (4 s before the modem's 0x106 at +63 s) is the AP's GSI noticing a global GSI event — the shared GSI engine erroring/going bad as the modem's channel failed. It's a symptom, not the cause: because you never service/clear global interrupts, the bit just stays 0x1 afterward. Your AP-side error log 0x27018804 is stale (identical from setup through the crash), so it is not the trigger.
+
+2) Does your host ipa.c interfere with the modem's GSI?
+
+No — your host driver does not touch the modem's GSI. Verified in ipa.c: every gsi_wr() targets EE0 offsets only (your four channels' CH_CNTXT/EV_CNTXT/CH_SCRATCH/CH_QOS/doorbells, the EE0 interrupt masks, ERROR_LOG). The modem's EE1 registers (0x37000, 0x37080, 0x37200, 0x3720c, 0x37240 in hakios_ipa55_watch, ipa.c:1154-1155) are read-only. The modem's EE1 is programmed by the modem itself (its IPA HAL + IPA_UC over QRTR); the AP must not program it, and you don't. The mpss_ipa clock vote (hakios.adsp.c) is the standard prerequisite, not an interference.
+
+The one AP-side write to shared IPA state to double-check: hakios_ipa55_fix_bitmap() (ipa.c:1052) writes the filter-table endpoint bitmap into the IPA local SRAM (0x03f50000) — memory shared with the modem's IPA. The comment says the modem rewrites the filter tables at its IPA init and leaves the bitmap at 0, so you write it for correct routing. This is a routing concern, not a GSI-register write, and is not the cause of a GSI-status assert — but if the modem re-inits its IPA mid-session it could rewrite these tables; verify it stays stable. Low priority.
+
+Known Qualcomm rule: AP and modem each program only their own EE's GSI registers/channels; the AP must not touch the modem's EE1 channels/scratch/CNTXT. You comply. There is no known issue where the AP must set up the modem's EE1 — the modem does that itself.
+
+3) eSIM-specific, or network/switch-specific?
+
+Most likely NOT inherently eSIM-specific — it's a data-path/ring-backpressure crash, and the eSIM/switch is probably a red herring (or a contributing factor). Reasoning:
+
+The modem IPA moves raw IP over QMAP regardless of whether the session is on a physical SIM or an eUICC — the SIM type is upstream of the IPA. There is no verified Qualcomm bug tying UIM Switch Slot (0x46) + eUICC data to an IPA GSI assert (I could not confirm one; flag as unverified).
+The same assert on the same chip (ios-hyper #22) occurred on a dual-SIM physical setup (DDS=1/1, IMS2), crashed after ~18 min / ~1 GB, and the reporter's follow-up after the fix reported dual-SIM stable, no assert, 40-min capture. The maintainer's own single-SIM 5G test (1.7 GB / 32 min) did not crash — he explicitly says the cause is not confirmed and his best guess is the small receive ring.
+The decisive difference vs. your 5-hour physical-SIM run is not the SIM type — it's the receive-ring size and traffic pattern. Your modem_rx ring is 64 slots (ipa.c:294). The ios-hyper maintainer's fix was exactly "64 → 256 receive buffers, as Linux has for this IPA," and the reporter confirmed it resolved the crash.
+
+The forced slot switch is a plausible secondary contributor (unverified): a mid-session UIM Switch Slot (0x46) remaps the modem's logical↔physical slot mapping while its IPA data path is up. If the modem's IPA didn't cleanly re-establish its GSI channels after the switch, the first real QMAP burst could hit a stale channel state → non-success status → assert. This would explain why your crash is fast (~40 s, ~7 MB down) vs. the ios-hyper 18-min/1-GB case. Test by removing the switch (layout A, Q4) to isolate.
+
+4) Practical mitigations, ranked
+
+(1) Bump the modem_rx receive ring 64 → 256 — do this first. This is the verified same-assert/same-chip fix, confirmed by the reporter. In ipa.c:294:
+
+C
+static struct channel modem_rx = { "modem-rx", 7, 3, 16, false, false, true, true, true, 256, 9, RECEIVE_BUFFER };
+
+(256 × 16 KB = 4 MB DMA; the slots comment caps at 1024/page, so 256 is fine.) The theory: on a fast link the 64-slot ring fills between two polls; the IPA then holds the modem's TX channel back; the modem's GSI channel op eventually returns non-success → assert. Your hakios_ipa_rings() (ipa.c:994) already exists — make sure it's logged so you can see ring fill (the maintainer's requested evidence: "the last cell: rings line … how full the ring got").
+
+(2) Drop the forced switch — adopt dual-SIM layout A (physical SIM on logical 1, eUICC provisioned as secondary GW on logical 2, no UIM Switch Slot 0x46). This removes the mid-session slot remap that is the most plausible eSIM-path-specific trigger. Data then runs on the physical SIM (MegaFon) by default — which you already know is stable for 5 h — and the eSIM is the secondary line. If the crash disappears, the switch was a contributor; if it persists, it's the ring/traffic.
+
+(3) Add a crash-time GSI-channel report (see Q5) so the next crash tells you the modem's EE1 channel states and ring fill at the moment of death.
+
+(4) Disable QMAP aggregation as a diagnostic — in mpss.c wda_send_format() (line 6893), TLVs 0x12/0x13 are aggregation up/down = 5 (QMAP). Set them to 0 (raw IP, no aggregation) to see if aggregation load is involved. But note your 5-hour physical run used the same QMAP settings without crashing, so QMAP itself is probably innocent — this is a throwaway isolation test, not the primary fix.
+
+(5) Keep EE1 strictly read-only (already true) and verify the filter-table bitmap fix (ipa.c:1052) doesn't conflict with a mid-session modem IPA re-init.
+
+Setup-order note: your ipa.c sets up gsb/GSI channels (channel_setup() → endpoint_program()) and the modem sets up its own EE1 via its IPA HAL/IPA_UC over QRTR — the modem's EE1 is set up by the modem, not by you, which is correct. The IPA 5.5 layout (use_v55(), hakios_ipa_data_setup55()) is already in place.
+
+5) Collecting the modem's IPA error / a ramdump
+
+What you already have:
+
+SMP2P item 421 (ITEM_CRASH_REASON, mpss.c:698-708) = the crash-reason string — that's the ipa_hal.c:9232 line. Already read by show_crash_reason().
+AP-side GSI error log (0x27018804) — stale/constant from setup; not the trigger.
+Modem EE1 GSI error log (0x37240) — read in hakios_ipa55_watch, but reads 0 after the crash (the modem's registers are dead/reset). You cannot recover the fatal error from EE1 post-crash.
+
+Practical next step — catch it live (the ios-hyper "crash report" approach): in mpss.c, on DSP_FATAL (the state & DSP_FATAL branch, ~line 3132/4251), before the modem is gone, dump the modem's EE1 GSI state: call hakios_ipa55_watch("crash") (or a variant) from the FATAL handler to capture status / type irq / glob / gsi / error log plus the per-channel contexts (CH_CNTXT state for the modem's channels). This is exactly what the ios-hyper maintainer added and is the realistic way to learn which channel failed. The modem's EE1 error log is only valid while the modem is alive, so the dump must fire on the FATAL transition, not after.
+
+Full modem ramdump: not available in this port. Qualcomm modems dump to a ramdump partition (modem RAM region) readable via the modem debug/QRTR path or a PMIC dump; your mpss.c/ipa.c have no ramdump reader (verified — only SMP2P last-words, QRTR service probes, and the GSI watch). There is no public QMI IPA message that returns the failed channel/errval; the modem's IPA error log lives in its own RAM. So the GSI-channel crash report (above) is the practical substitute — flag the full ramdump as not implemented / not verified for this port.
+
+Bottom line: the crash is the modem's own IPA HAL asserting on a GSI channel-lifecycle op that returned non-success; your host driver is not at fault and doesn't touch the modem's GSI. The strongest, verified lead is the 64-slot receive ring (ios-hyper #22, same assert, same chip, fix confirmed by reporter) — bump modem_rx to 256 first, then drop the forced switch (layout A) to isolate the eSIM/switch angle, and add the FATAL-time EE1 GSI dump so the next crash is diagnosable.

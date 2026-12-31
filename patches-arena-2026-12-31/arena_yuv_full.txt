@@ -1,0 +1,90 @@
+ARENA.AI ANSWER — YUV '420v' video layer frames: make them full frame rate on the pudding port (same thread https://arena.ai/agent/01a2c8ba-9426-779b-b275-1246a85b5c54)
+Mode: Agent; model selector locked, auto-assigned model (not named by page). Attached: /tmp/live51.txt (strings of /tmp/live51.bin, 9,092 lines). Duration 6m 23s (14 tool calls). Arena wrote no new workspace files this round (no downloads).
+
+================================================================================
+QUESTION
+================================================================================
+Context: Xiaomi 17 (pudding, Snapdragon 8 Elite Gen 5 / SM8850, Adreno 840v2) running iOS 27.3 through the yechenan UEFI loader + XNU kernel port. Our public repo with full sources/patches: https://github.com/Ilya0khiriv/ios27-pudding-port (dirs: boot/, loader/, kernel/, sources/kernel-src.tar.gz, sources/userland-src.tar.gz, patches-arena-2026-12-31/ with earlier arena answers and parity diffs from SiLeDeAnSha/hakios-xnu-kernel-pudding commit 09a61980). Kernel driver files of interest: kernel/iokit/Kernel/MiniIOMobileFramebuffer.cpp (show(), dd direct path, fb_yuv / drawYUV() / drawYUVRows() CPU YUV->BGRA convert+scale+blend), MiniIOSurface.cpp, kernel/bsd/dev/board/backlight.c (display pipeline), and the GPU stack metal2vulkan + AdrenoMetal + Turnip Mesa (libvulkan_freedreno).
+
+Problem (user report): in VK Clips (short-form vertical videos) SOME videos play smooth (72-93 fps, GPU fence wait ~159 us-1.8 ms with the new GIC SPI 332 GPU completion IRQ) while OTHERS are a slide show, and swiping between clips is very laggy. Same class of lag happens scrolling heavy Safari pages.
+
+Diagnosis from the attached live kernel log (live51.txt): the laggy frames carry a separate YUV video layer ('420v', e.g. 704x1280 / 720x1280, 2 planes, 1 B/px) next to the full-screen BGRA layer:
+  MiniIOMobileFramebuffer: dd: not direct #22 (swap 11256, panel 1206x2622, set 0x7 cleared 0x1):
+  MiniIOMobileFramebuffer: dd: not direct #22 | L1 s1 1206x2622 'BGRA' 0 planes 4 B/px, src 0,0 1206x2622 -> 0,0 1206x2622 ours
+  MiniIOMobileFramebuffer: dd: not direct #22 | L2 s1096 720x1280 '420v' 2 planes 1 B/px, src 0,109 720x1128 -> 1,186 1204x1887 ours
+  MiniIOMobileFramebuffer: fb_yuv: a video layer in 2 of these frames, in 0 of them kept from the swap before
+(also 468x852 '420v' 480x852 layers earlier). Our dd (direct display) scanout only handles a single BGRA layer, so any frame with a YUV layer falls back to the CPU compose path drawYUV()/drawYUVRows() (fb_yuv=1 tunable) which converts/scales/blends the 720p YUV layer on the CPU every frame. When clips are drawn purely as BGRA (app GPU layer) they go through dd direct and are smooth. cputop during the laggy clips: "cputop: 30 s: 112784 ms of CPU in 308 processes (6 new, 0 gone); most, ms: kernel_task[0] 84547 com.apple.WebKit.WebCon[352] 5451 audiomxd[103] 4659 videocodecd[265] 4173 backboardd[39] 3326; kernel_task's threads, ms: frames to the panel: a :61835 frames to the panel:20571 kfffffff0076dd1f0:842 kfffffff007628404:329 dlil_input_en0:230"; cpus (busy@MHz): 26%@1113 75%@1113 73%@1113 72%@1113 71%@1109 30%@1969 28%@1969. A quieter window later: kernel_task 1794 ms, frames to the panel 359 ms. So the presenter thread "frames to the panel: a" burns 61.8 s of CPU in 30 s during the laggy clips.
+
+Question: give a concrete, code-level plan (exact functions/files/changes, and a patch/diff if you can write one) to make frames that contain a '420v' YUV video layer run at full frame rate on this port, ranking the options by risk/effort:
+(a) a true zero-copy path: DPU physical-plane / YUV overlay scanout of the video layer + BGRA base layer with GPU->DPU fence sync instead of CPU drawYUV. We saw yechenan's repo https://github.com/yechenan/ios27-xiaomi17-pudding has scripts/pudding_dpu.c (DPU v13) and commits de36a16e / ebd231e6 about zero-copy scanout and fence sync — study them and say exactly what to port into our MiniIOMobileFramebuffer.cpp/backlight.c, and where.
+(b) GPU-side YUV->BGRA conversion (Turnip / metal2vulkan / AdrenoMetal) or a GPU blit that replaces drawYUV per frame while still presenting a single BGRA frame to dd direct — is it feasible with our stack, how?
+(c) if CPU compose has to stay: what is wrong with drawYUV()/drawYUVRows() and how to make it fast enough (it should handle 720x1128 in well under a frame).
+Also explain the huge "frames to the panel: a" CPU burn (61.8 s in 30 s): is it the presenter spin-waiting on display latch / vsync or on the compose path, and how to stop it (sleep on a latch wait channel / event instead of polling?).
+Best-documented reference bases to look at: kieled/hakios-device-infiniti (OnePlus 15, has working DPU/video), SiLeDeAnSha/hakios-xnu-kernel-pudding (09a61980), yechenan/UniXNU-pudding, plus iDroid PRs we saved in patches-arena-2026-12-31/idroid-prs/. Remember we follow the repo files literally and do not invent.
+
+IMPORTANT: be time-boxed and concise. Do at most ~20 tool calls (pull the repo files you need — MiniIOMobileFramebuffer.cpp, backlight.c, patches-arena-2026-12-31/ — and yechenan's pudding_dpu.c), then WRITE THE FINAL ANSWER; do not loop; if a detail can't be verified, say so.
+
+================================================================================
+ANSWER
+================================================================================
+Diagnosis: what "frames to the panel: a" is actually burning
+
+It is not a latch spin. Reading show()/presenter()/dd_flush_wait():
+
+The presenter thread (presenterMain → presenter(), MiniIOMobileFramebuffer.cpp:2472-2508) blocks properly on IOLockSleep(fSwapLock, fSwap) between swaps, and the compose path paces with scanWaitRows() → clock_delay_until(open) (:412-427) — real sleeps, not polling.
+The latch wait (dd_flush_wait(), backlight.c:923-946) exists only in the dd-direct path (which these frames never take — they log dd: not direct). It polls the CTL flush-ack register in delay(100) steps (100 µs sleeps, ~10 k/s worst case) — negligible CPU. The 4.4–6.5 ms "wait for the latch" from your earlier log is wall-clock latency, not CPU.
+The 61.8 s in 30 s is the compose itself, executed by the presenter thread plus its fb_threads helpers (default 4, :189): every laggy frame runs drawYUV() (scalar YUV→BGRA scale+blend of 1204×1887), then drawLayer() on the full-screen BGRA overlay (fb_same block compare reads the whole 12.7 MB layer), then copyBackBuffer() (another 12.7 MB copy to panel memory). ~12–18 ms of CPU per frame × the app's swap rate ≈ 2 cores saturated → slide show. Smooth clips are single-layer BGRA → dd direct → zero CPU. That's the whole difference.
+(a) True zero-copy: DPU YUV-overlay scanout — highest risk, do last
+
+What yechenan's scripts/pudding_dpu.c actually does (fetched, 825 lines): whole-frame zero-copy only — identity-map panel memory in the DPU's apps_smmu bank, map the frame's pages into a 16 MiB IOVA slot, flip SC_SRC0_ADDR + SC_YSTRIDE0 + CTL_FLUSH (DPU_CTL(ctl)+0x18), verify latch via SC_CURRENT0 (pudding_scanout_show, :700-725), with sc_flush_idle() gating and SMMU-fault rollback to CPU copy. Its "fence sync" (pandora_gpu_wait(pandora_gpu_issued()), milestone ebd231e6) is a GPU-completion wait before flip — conceptually what your GIC SPI 332 IRQ path (hakios_gpu_wait, see your saved siledeansha-09a61980-async-gpu-irq.diff, which touches drivers/board/adreno.c, drivers/board/adreno_gen8.c, drivers/iokit/BoardGPU.cpp) already gives you.
+
+What to port into our tree, and where:
+
+backlight.c — extend dd_show_frame() (:960-1108) to two sources. Your dd already programs VIG0/VIG1 + CTL0 for one BGRA frame. The DPU v13 has 10 SSPP pipes (dpu_probe() :577-620 lists vig0-vig3, dma0-5) and the layer mixer reads lm%u: ... stages fg sel ... blend op (:674). Plan: keep VIG0/VIG1 as the BGRA base; program a third pipe (VIG2, +0x3d000) for the YUV layer — REC (src size, src0 addr = luma plane PA, stride), SCALER op = YUV420→RGB with conversion (your current wr(sc + 0x04, 1u | 3u<<16 ...) is op=1 RGB-bilinear; the YUV op modes are a different field value — not verified in our tree, this is the main hardware unknown), scale to the dest rect; then enable it as an extra LM stage above the base with blend (the LM is currently left as UEFI configured — you would have to program DPU_LM blend registers, which no current dd code does).
+**MiniIOMobileFramebuffer.cpp — show(): new direct path for 2-layer frames.** In the gDirect block (:2660-2700), relax the fOnlyLayergate: when layer 0 is the full-panel BGRA and layer 1 is a 2-plane420v/420flayer, call a newhakios_dd_show_overlay(base_pixels, base_stride, yuv_plane0_pa, yuv_plane1_pa, yuv_stride0, yuv_stride1, w, h, dst)instead of falling through to compose. Map both surfaces' pages via the existingdd_map() (:880-918`) — YUV planes are ION pools, need per-plane mapping.
+Fence sync: before the flip, wait for (i) the GPU's completion of the base layer — use the existing MiniIOSurfaceDrawn/hakios_gpu_wait machinery, and (ii) the video decoder's write to the YUV planes — the surface's drawn counter from videocodecd's submission. This is exactly yechenan's pandora_gpu_wait(pandora_gpu_issued()) pattern, mapped onto your GIC-IRQ wait.
+Latch verify + rollback: keep your dd_flush_wait() and dd.t_* instrumentation; add SC_CURRENT0-style verify if your pipe registers expose it.
+
+Risk: high. Unverified: YUV op mode in the VIG scaler, LM stage programming, SMMU mapping of 2-plane YUV, and whether kieled's OnePlus 15 "working DPU/video" is a YUV overlay or just BGRA direct (same DPU 13.0/canoe, but I did not fetch their video path this session — check bsd/dev/board/adreno.c/display code in kieled/hakios-xnu-kernel-infiniti before betting on it).
+
+(b) GPU-side YUV→BGRA — feasible, the "right" fix, medium-high effort
+
+Feasible with your stack, via userland compositing (b1), not kernel-side (b2). On real iOS, backboardd composites the video layer with Metal into the render surface; your port passes the 420v layer through to the kernel because the window server records it as a separate swap layer. Two concrete routes:
+
+(b1, recommended) Hook the swap assembly in the render server/backboardd (the userland side that builds the swap — the code at MiniIOMobileFramebuffer.cpp:979 references userland/src/eagl.c as "who draws with the GPU"). Where a 2-plane 420v layer is recorded into a swap, enqueue a Metal blit: import the YUV planes as two textures (luma 8-bit, chroma 8-bit), run a trivial fragment shader (Y + Cr→R, Y −(Cb+Cr)/2 →G, Y + Cb→B, chroma upsample, scale to dst rect, alpha-over) into a scratch BGRA surface, and record that as the layer. The frame then arrives as single-layer BGRA → dd direct, zero CPU. m2v/AdrenoMetal support RGBA8 render targets and sampler state; a YUV-reading shader is plain GLSL-style code through m2v's translator. Risk: touches the swap path for all apps; needs a YUV-format check against m2v's translator (your metal2vulkan-2d78-idroid.patch already carries format plumbing).
+(b2, not practical) Kernel-side GPU blit. BoardGPU.cpp is a GEM/msm-shaped interface for userland Mesa; the kernel has no Vulkan submission path. Don't.
+(c) CPU compose must stay: what's wrong and the fixes (do this first)
+
+Problem 1 (dominant): drawYUVRows() (:1684-1713) is fully scalar — no NEON at all, while drawRows() is NEON-optimized (vqtbl2q_u8, blend4, over4). Per pixel it does: 2 chroma loads, a fYUVLuma[] lookup, 3 fYUVTable[] lookups, 3 clamps, shifts, a store ≈ 12–15 scalar ops → ~15–25 ms single-core for 2.27 M pixels. Sketch of the NEON rewrite (4 pixels/iter, tables are 256 B so use vqtbl2q_u8 like ColumnGroup does):
+
+C
+// drawYUVRows, replace the inner x-loop (cx0..cx1), gNeon branch:
+for (int32_t x = cx0; gNeon && x + 4 <= cx1; x += 4) {
+    const uint8_t *yl4 = yl + (fColumn[x] & 0xffff);          // 4 luma bytes (nearest-only: no filter in YUV path)
+    const uint8_t *cl4 = cl + (fColumn[x] >> 16);             // 4 chroma elements (2 B each)
+    uint8x16x2_t yv  = vqtbl2q_u8(vld1q_u8((const uint8_t *)fYUVLuma), vld1q_u8(yl4));       // 4 Y
+    uint8x16x2_t cb  = vqtbl2q_u8(vld1q_u8((const uint8_t *)fYUVTable[1]), vld1q_u8(cl4));  // Cb term
+    uint8x16x2_t cr  = vqtbl2q_u8(vld1q_u8((const uint8_t *)fYUVTable[0]), vld1q_u8(cl4 + 1)); // Cr term
+    uint8x16x2_t r   = vaddq_u8(yv, cr);
+    uint8x16x2_t b   = vaddq_u8(yv, vqtbl2q_u8(vld1q_u8((const uint8_t *)fYUVTable[3]), vld1q_u8(cl4)));
+    uint8x16x2_t g   = vsubq_u8(yv, vshrq_n_u8(vaddq_u8(cb, cr), 8));
+    // clamp + pack 0xff000000|r<<16|g<<8|b into to[x..x+3] (vshl/vor, as drawRows packs)
+    ...
+}
+// fallback: existing scalar loop for the tail / gNeon==0
+
+Expected 4–6× on the YUV pass (→ ~3–5 ms). Verify fYUVLuma/fYUVTable semantics against the scalar code's indices (:1698-1706) before writing the vector version — the table contents are set up in drawYUV() (:2050-2140, not fully read this session).
+
+Problem 2: copyBackBuffer() copies the whole 12.7 MB every compose frame. The fb_one toPanel path (job.toPanel, :2279, used via drawShare/toPanel() :1560+) already writes stripes straight to panel memory with scan pacing — but it's gated on fOnlyLayer. Extend the gate: for 2-layer frames, draw each stripe as YUV-then-overlay directly to fBase (stripe-ordered so the overlay blends over the video within the stripe). Removes a full 12.7 MB pass (~3–5 ms/frame). Low-medium risk; the mechanism exists and is proven for single-layer frames.
+
+Problem 3: runJob() (:1776-1792) forces the YUV job single-threaded when fDiff is on ((fDiff && job->pixels != NULL)), and the first frames run single-threaded until helpers start (fHelpersStarted + 1 < fThreads). Keep fb_diff=0 (default) and fb_threads=4 (default); consider starting helpers eagerly at init.
+
+Problem 4 (minor): the stale-surface wait while (s->drawn == fShown[slot].drawn && waited < SWAP_NEW_MS) { IOSleep(1); } (show(), :2530-2536) sleeps 1 µs × up to 33,000 iterations. Bump to IOSleep(50)–IOSleep(100).
+
+Ranked plan
+(c1) NEON drawYUVRows — lowest risk, biggest single win; you keep dd direct for everything else.
+(c2) extend toPanel to 2-layer frames — removes copyBackBuffer; small, proven mechanism.
+(b1) userland Metal YUV→BGRA compositing at swap assembly — the real fix; video frames become dd-direct. Medium-high effort, touches the RS/backboardd swap path.
+(a) DPU YUV overlay — only after (b); highest risk (unverified scaler YUV op, LM programming, 2-plane SMMU). Study kieled's video path first.
+
+First 3 things to do: (1) apply the NEON drawYUVRows rewrite and re-measure frames to the panel CPU on a laggy clip; (2) extend the fb_one/toPanel gate to the 2-layer compose path; (3) if still not at frame rate, prototype (b1) — hook the swap layer recording to convert 420v → BGRA on the GPU so the frame reaches show() as a single BGRA layer and takes the dd-direct path. Expect (1)+(2) to recover most of the compose cost; the latch/presenter pacing needs no change — the burn is the compose, not a spin.

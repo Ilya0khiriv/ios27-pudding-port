@@ -1,0 +1,135 @@
+@@ -7524,13 +7521,45 @@
+  * slot's (32 bits: 0 inactive, 1 active), the logical slot, the ICCID (a length, then BCD); TLV 0x12 per slot: the EID (a length,
+  * then BCD), for an eUICC. The ICCID of the active slot with a card, the first EID. Only whether they are known is logged.
+  */
++static void
++uim_hex(const char *what, const uint8_t *b, size_t n)
++{
++	char line[280];
++	size_t at = 0;
++
++	for (size_t i = 0; i < n && at + 4 < sizeof(line); i++) {
++		at += (size_t) snprintf(line + at, sizeof(line) - at, "%02x", b[i]);
++	}
++	line[at] = 0;
++	tell("mpss: uim: %s (%zu bytes): %s\n", what, n, line);
++}
++
+ static void
+ uim_slot_status(const uint8_t *m, size_t length)
+ {
+ 	uint16_t size = 0;
+ 	const uint8_t *v;
+-	static unsigned without_eid;
++	static unsigned without_eid, raw_dumps;
+ 
++	if (raw_dumps < 3) {
++		raw_dumps++;
++		uim_hex("slot status answer", m, length < 100 ? length : 100);
++	}
++	if ((v = qmi_tlv(m, length, 0x11, &size)) != NULL && size >= 1) {
++		unsigned at = 1;
++
++		for (unsigned slot = 0; slot < v[0] && at + 6 <= size; slot++) {
++			uint32_t proto = (uint32_t)(v[at] | v[at + 1] << 8 | v[at + 2] << 16 | (uint32_t)v[at + 3] << 24);
++			unsigned apps = v[at + 4], atr = v[at + 5];
++
++			if (at + 6 + atr + 1 > size) {
++				break;
++			}
++			tell("mpss: uim: slot info %u: protocol %#x, %u applications, ATR %u bytes, isEUICC %u\n", slot + 1, proto, apps, atr,
++			    v[at + 6 + atr]);
++			at += 6 + atr + 1;
++		}
++	}
+ 	if ((v = qmi_tlv(m, length, 0x10, &size)) != NULL && size >= 1) {
+ 		unsigned at = 1;
+ 
+@@ -7542,6 +7571,9 @@
+ 			if (at + 10 + n > size) {
+ 				break;
+ 			}
++			if (raw_dumps <= 3) {
++				tell("mpss: uim: slot status %u: card %u, state %u, logical slot %u, ICCID %u bytes\n", slot + 1, card, state, v[at + 8], n);
++			}
+ 			if (card == 2 && state == 1 && n > 0 && cellular_iccid[0] == 0) {
+ 				bcd_digits(v + at + 10, n, cellular_iccid, sizeof(cellular_iccid));
+ 				tell("mpss: uim: the SIM's ICCID is %s (physical slot %u)\n", cellular_iccid[0] ? "known" : "NOT READABLE", slot + 1);
+@@ -7552,11 +7584,18 @@
+ 	if ((v = qmi_tlv(m, length, 0x12, &size)) != NULL && size >= 1) {
+ 		unsigned at = 1;
+ 
++		if (raw_dumps <= 3) {
++			uim_hex("EID TLV 0x12", v, size < 96 ? size : 96);
++		}
+ 		for (unsigned slot = 0; slot < v[0] && at + 1 <= size; slot++) {
+ 			unsigned n = v[at];
+ 
+ 			if (at + 1 + n > size) {
+ 				break;
++			}
++			if (raw_dumps <= 3) {
++				tell("mpss: uim: EID TLV element %u: %u bytes\n", slot, n);
++				uim_hex("EID element", v + at + 1, n < 48 ? n : 48);
+ 			}
+ 			if (n > 0 && cellular_eid[0] == 0) {
+ 				bcd_digits(v + at + 1, n, cellular_eid, sizeof(cellular_eid));
+@@ -7606,9 +7645,11 @@
+ 		static const char *const app_states[] = { "unknown", "detected", "PIN1 WANTED", "PUK1 wanted", "personalization", "PIN1 blocked",
+ 			"illegal", "READY" };
+ 		unsigned at = 8, slots = v[8], first_card = ~0u, primary_gw = (unsigned)(v[0] | v[1] << 8);
++		uint32_t want = 0;            /* modem_sim_slot=N: logical slot 1 pointed at physical slot N (2: the eSIM) */
+ 		uint8_t ready_aid[1 + 32] = { 0 };     /* the AID (a length, then the bytes) of a READY USIM in logical slot 1 */
+ 
+-		tell("mpss: uim: the primary GW application is slot %u application %u (0xff: none)\n", v[1], v[0]);
++		PE_parse_boot_argn("modem_sim_slot", &want, sizeof(want));
++		tell("mpss: uim: the primary GW application is slot %u application %u (0xff: none)%s\n", v[1], v[0], want != 0 ? " (modem_sim_slot forces the physical slot)" : "");
+ 		at = 9;
+ 		for (unsigned slot = 0; slot < slots && at + 6 <= size; slot++) {
+ 			unsigned card = v[at], apps = v[at + 5];
+@@ -7627,12 +7668,12 @@
+ 				tell("mpss: uim:   application %u: type %u, state %u (%s), PIN1 state %u (0 unknown, 1 enabled not verified, 2 enabled verified, "
+ 				    "3 disabled, 4 blocked, 5 permanently blocked), retries %u\n", a, type, state, state < 8 ? app_states[state] : "?",
+ 				    pin + 1 < size ? v[pin + 1] : 0, pin + 2 < size ? v[pin + 2] : 0);
+-				if (card == 1 && state == 7 && sim_slot_ready == 0) {
++				if (card == 1 && state == 7 && sim_slot_ready == 0 && (want == 0 || want == slot + 1)) {
+ 					sim_slot_ready = slot + 1;
+ 				}
+ 				/* a USIM (or SIM) in logical slot 1 that is READY, or only "detected" (cycle 37: the card sits in slot 1 with its
+ 				 * application detected and never initialized, as no provisioning session names it): either is provisioned below */
+-				if (slot == 0 && card == 1 && (state == 7 || state == 1) && (type == 2 || type == 1) && aid <= 32 && at + 7 + aid <= size) {
++				if (((want == 0 && slot == 0) || (want != 0 && slot + 1 == want)) && card == 1 && (state == 7 || state == 1) && (type == 2 || type == 1) && aid <= 32 && at + 7 + aid <= size) {
+ 					ready_aid[0] = (uint8_t)aid;
+ 					memcpy(ready_aid + 1, v + at + 7, aid);
+ 				}
+@@ -7670,7 +7711,7 @@
+ 			    ready_aid[0]);
+ 			qrtr_send(uim_port, uim_node, uim_port_number, pr, n);
+ 		}
+-		if (first_card != 1 && sim_slot_ready > 1 && !sim_slot_switched && !option("modem_sim_switch_off") && uim_port != NULL) {
++		if ((first_card != 1 || (want > 1 && sim_slot_ready == want)) && sim_slot_ready > 1 && !sim_slot_switched && !option("modem_sim_switch_off") && uim_port != NULL) {
+ 			uint8_t sw[7 + 4 + 7] = { 0, 0x34, 0, UIM_SWITCH_SLOT & 0xff, UIM_SWITCH_SLOT >> 8, 11, 0,
+ 						  1, 1, 0, 1, 2, 4, 0, (uint8_t)sim_slot_ready, 0, 0, 0 };
+ 
+@@ -7904,10 +7945,10 @@
+ 	uint8_t reg[11] = { 0, 0x33, 0, NAS_INITIATE_NETWORK_REGISTER & 0xff, NAS_INITIATE_NETWORK_REGISTER >> 8, 4, 0, 1, 1, 0, 1 };
+ 
+ 	if (uim_port != NULL && uim_port_number != 0) {
+-		printf("mpss: uim: about to ask for the card's status (node %u port %u)\n", uim_node, uim_port_number);
++		tell("mpss: uim: about to ask for the card's status (node %u port %u)\n", uim_node, uim_port_number);
+ 		qrtr_send(uim_port, uim_node, uim_port_number, card, sizeof(card));
+ 	} else {
+-		printf("mpss: uim: NOT THERE: the card's status is not asked\n");
++		tell("mpss: uim: NOT THERE: the card's status is not asked\n");
+ 	}
+ 	if (nas2_port != NULL && nas2_port_number != 0) {
+ 		printf("mpss: nas: about to ask for the system selection preference, and for automatic registration (node %u port %u)\n",
+@@ -11365,7 +11406,7 @@
+ 		if (hakios_image_file("fw", "modem.mdt", &size, NULL) != NULL) {
+ 			return;
+ 		}
+-		if (rootvnode != NULLVP && (vnode_lookup("/fw/modem.mdt", 0, &vnode, context) == 0 || vnode_lookup("/private/var/fw/modem.mdt", 0, &vnode, context) == 0)) {
++		if (rootvnode != NULLVP && vnode_lookup("/fw/modem.mdt", 0, &vnode, context) == 0) {
+ 			vnode_put(vnode);
+ 			return;
+ 		}

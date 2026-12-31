@@ -1,0 +1,69 @@
+ARENA.AI ANSWER — UIM Send APDU (0x003B) returns QMI MalformedMessage when reading the eUICC EID (same thread https://arena.ai/agent/01a2c8ba-9426-779b-b275-1246a85b5c54)
+Mode: Agent; model selector locked, auto-assigned model (not named by page). No file attached. Duration 7m 49s.
+
+================================================================================
+QUESTION
+================================================================================
+Same Xiaomi 17 (pudding, SM8850) iOS 27 port, modem driver mpss.c. Following your dual-SIM answer (layout A: no slot switch; secondary GW provisioning session type 2 for logical slot 2 + eUICC USIM AID — note: your earlier 'session type 1' was primary-1x; libqmi QmiUimSessionType has SECONDARY_GW_PROVISIONING = 2; with 2 the modem answered result 0, error 0, accepted).
+
+Now the EID: we send UIM Send APDU (QMI 0x003B) to logical slot 2: header {0, 0x3a, 0, 0x3B, 0, len=13, 0}, TLV 0x01 = {1, 1, 2} (slot 2), TLV 0x02 = {2, 7, 0, 5, 0, 00, CA, 00, 5A, 00} (APDU array, guint16 length prefix 5, GET DATA 00 CA 00 5A 00). The modem answers QMI result TLV 0x02: result 1, error 1 = QMI_PROTOCOL_ERROR_MALFORMED_MESSAGE. No APDU response TLV. (Before that, with session type 1 it also returned result 1 error 48 InvalidArgument — so the message is parsed enough to differ by state.)
+
+Questions:
+1. Why would UIM Send APDU return MalformedMessage? Is my TLV 0x02 encoding right (libqmi says array, size-prefix-format guint16)? Is the message length field (13) or the TLV layout wrong in some subtle way? Does the modem require TLV 0x10 Channel ID (qmicli always sets channel_id, default 0) — I am adding that next; anything else mandatory (e.g. procedure bytes 0x11)?
+2. Does the modem firmware need a QMI UIM version negotiation / client ID? Our UIM client never sends UIM Get Client ID (0x0023?) — we just send raw QMI messages over QRTR to service 0x0b. Could Send APDU (or any message) be rejected as malformed when the client is not registered with UIM? (Card status 0x2f, slot status 0x47, provisioning 0x38 all work fine without a client ID.)
+3. If Send APDU (0x003B) is unsupported/rejected on this firmware, what is the fallback to read the EID from the eUICC on logical slot 2: UIM Read Transparent (0x0020) with a file path (e.g. EF_EID 2FE2 / ADF ISD-R?), or UIM Get File Attributes, or is there another QMI UIM message? Give the exact TLVs.
+4. Any other way to show the eSIM's EID in iOS About if the modem cannot give it (e.g. is it printed in any AT/QMI log)? Keep it short.
+
+IMPORTANT: be time-boxed and concise — at most ~10 tool calls (libqmi QMI UIM service definitions / qmicli-uim.c if useful), then WRITE THE FINAL ANSWER; do not loop; if something can't be verified, say so.
+
+================================================================================
+ANSWER
+================================================================================
+1) Why Send APDU returns MalformedMessage — your TLV 0x02 has an extra byte
+
+The bug is a byte-count mismatch in TLV 0x02, not the message ID or client registration. Your TLV 0x02 is:
+
+text
+{2, 7, 0, 5, 0, 00, CA, 00, 5A, 00}
+
+That is: type 0x02, length 0x07, then 8 value bytes (00 05 00 00 CA 00 5A 00). But the length field says 7. The modem parses the TLV, consumes 7 value bytes, and the 8th byte (00) is left over — it tries to read it as the next TLV type, gets garbage, and returns QMI_PROTOCOL_ERROR_MALFORMED_MESSAGE (1).
+
+The correct encoding (libqmi: TLV 0x02 "APDU" = array, size-prefix-format: guint16, array-element guint8):
+
+text
+TLV 0x02 = {2, 7, 0, 5, 00, CA, 00, 5A, 00}
+
+Value = 00 05 (guint16 big-endian length prefix = 5) + 00 CA 00 5A 00 (the 5 APDU bytes) = 7 bytes, matching the length field. You inserted an extra 00 after the 05 prefix (you wrote 0,5,0,00,CA... = 00 05 00 00 CA...; it should be 00 05 00 CA...). Recompute the message length field to 12 (TLV 0x01 = 3 bytes + TLV 0x02 = 9 bytes = 12); your len=13 was computed to match the buggy 13-byte payload.
+
+So: the TLV layout/structure is right, the array/guint16-prefix convention is right — just one stray 0x00. The fact that you got error 1 (Malformed, i.e. recognized but unparseable) rather than "unsupported" means the firmware does know message 0x003B; this is purely a parse failure. (Your earlier error 48 InvalidArgument on the 0x38 was a different message rejecting a bad value — consistent with the modem parsing fine there.)
+
+TLV 0x10 Channel ID: not marked mandatory in the libqmi definition (only TLV 0x01 Slot and TLV 0x02 APDU are the core), but qmicli always sets it (default 0) and some firmwares route APDUs by it — add it ({0x10, 1, 0}). TLV 0x11 Procedure bytes is optional; leave it out unless you know the procedure. Adding TLV 0x10 won't fix the malformed (that's the byte count), but it's correct to include.
+
+2) Client ID / version negotiation — not the cause
+
+UIM has no "Get Client ID" message. Your premise is wrong: 0x0023 is "Write Record", not Get Client ID. The only "Client" entry in the UIM service DB is the service-level "QMI Client UIM" metadata, not a message. UIM's only negotiation message is Get Supported Messages (0x001E).
+
+Client registration is not required and not the issue. Your 0x2f (card status), 0x47 (slot status), and 0x38 (provisioning) all work over raw QRTR to service 0x0b with no client ID — that proves the UIM service accepts unregistered clients. A missing client ID would yield a client-level error (e.g. InvalidOperation / a specific client error), not MalformedMessage. error 1 is a TLV-parse rejection. Fix the byte count (Q1) and it should answer.
+
+3) Fallback to read the EID if 0x003B is genuinely unsupported
+
+First, try the zero-effort path: re-poll Get Slot Status (0x47) after provisioning. TLV 0x12 (Slot EID) was empty (02 00 00) only because TLV 0x11 showed isEUICC = 0 — the modem hadn't classified the eUICC. Once the eUICC USIM is provisioned as secondary GW on logical slot 2 and the modem marks isEUICC = 1 for that slot, the modem fills TLV 0x12 itself with the EID. No APDU needed. If TLV 0x12 is non-empty on the next poll, you're done.
+
+If that stays empty and Send APDU still fails after the byte fix, the fallback is UIM Read Transparent (0x0020) reading EF_EID. Exact TLVs (libqmi-verified):
+
+TLV 0x01 (UIM Session) — sequence {Session Type (guint8), Application Identifier (array, guint8-prefixed)}. Session type = 0 (primary GW) or the session you provisioned; AID = the eUICC USIM AID you already captured. So {0x01, <2+aidlen>, 0, <aidlen>, <aid bytes>}.
+TLV 0x02 (UIM File) — sequence {File ID (guint16), File Path (array, guint8-prefixed)}. EF_EID file ID = 0x2FE2; File Path = empty (root) → {0x02, 2, 0x2F, 0xE2, 0} (length 2 = just the guint16 File ID, path length 0). Flag: the exact File Path (whether EF_EID is at root or under a DF) is firmware-dependent — if Read Transparent returns NotFound, try path [0x7F10] (DF_TELECOM) — I could not verify the eUICC's DF layout from the public libqmi DB.
+TLV 0x03 (Read Information) — sequence {Offset (guint16), Length (guint16)} = {0x03, 4, 0, 0, 0, 16} (offset 0, read 16 bytes — EID is 16 bytes / 32 digits).
+TLV 0x10 (Response In Indication Token) — optional token; omit or set {0x10, 1, 0}.
+TLV 0x11 (Encrypt Data) — gboolean, {0x11, 1, 0} (no encryption).
+
+Response: TLV 0x11 "Read result" (array, guint16-prefixed) = the EID bytes; expect trailing status. Note: Read Transparent is "since 1.6" (much older than Send APDU's 1.36), so it's far more likely to be implemented on this firmware — but it needs the Session/File path right, which is the uncertain part.
+
+There is also UIM Get File Attributes (0x0024) (same Session + File TLVs, no offset/length) to confirm EF_EID exists before reading it — useful as a probe.
+
+4) Other ways to show the EID in iOS About
+Inject it at provisioning time. The EID is the one identifier the activation knows: when you downloaded the eSIM profile (SM-DP+ activation), the EID was the lookup key. If your provisioning path has the EID (or you read it once via the method above), stash it in a kernel sysctl alongside your existing sysctl_cellular_ident / IMEI / ICCID strings, and have cellular.m's About page read it the same way. This bypasses the modem entirely and is the most robust path for iOS About — you control it, no QMI dependency.
+Grep the existing logs for the EID: check live55.txt/live54.txt for any AT+CCID/AT+CSIM/UIM indication that echoes it, and the WDS/UIM probe dumps. Likely not present (the modem didn't surface it), but worth a quick grep before hardcoding.
+The profile ICCID (different from EID) may appear via Get Slot Status TLV 0x10 on the eUICC's logical slot after provisioning — usable for About but it is not the EID.
+
+Bottom line: fix the one extra 0x00 in TLV 0x02 (value = 00 05 00 CA 00 5A 00, 7 bytes; msg_len = 12), add TLV 0x10 Channel ID = 0, and Send APDU should answer. No client ID is needed. If it still returns error 1 after the fix, the firmware lacks 0x003B — then re-poll 0x47 for TLV 0x12 (EID auto-filled once isEUICC=1), fall back to Read Transparent 0x0020 on EF_EID 0x2FE2, and for iOS About the most reliable route is to inject the EID from the activation into a sysctl.

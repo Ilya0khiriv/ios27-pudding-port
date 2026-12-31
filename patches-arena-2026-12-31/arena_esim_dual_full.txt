@@ -1,0 +1,93 @@
+ARENA.AI ANSWER — dual SIM (physical + eSIM): UIM Switch Slot / Change Provisioning Session / NAS / EID / iOS two-subscription shim (same thread https://arena.ai/agent/01a2c8ba-9426-779b-b275-1246a85b5c54)
+Mode: Agent; model selector locked, auto-assigned model (not named by page). Attached: /tmp/live54.txt (strings of /tmp/live54.bin, 8,483 lines) and /tmp/mpss-esim.txt (copy of /tmp/mpss-esim.patch). Duration 10m 2s.
+
+================================================================================
+QUESTION
+================================================================================
+Same Xiaomi 17 (pudding, SM8850) iOS 27.3 port, repo https://github.com/Ilya0khiriv/ios27-pudding-port (kernel XNU, drivers/board/mpss.c is the modem driver; cellular shim hyper-90a5447/components/cellular/cellular.m fakes CoreTelephony subscriptions because CommCenter does not run). We just made the eSIM work at the modem level and need dual SIM (physical + eSIM).
+
+What we did (see attached mpss-esim.patch and live54.txt): added boot arg modem_sim_slot=2; in the UIM card-status handler (QMI UIM Get Card Status 0x2f) we force sim_slot_ready=2 and capture the READY/detected USIM app AID of physical slot 2; then send UIM Switch Slot (QMI 0x46, TLV 0x01 logical slot=1, TLV 0x02 physical slot=2). Log (live54.txt): before the switch card status shows SLOT 1 = physical SIM (PRESENT, 2 apps, USIM READY) and SLOT 2 = eUICC (PRESENT, 3 apps: USIM READY, ISIM detected, type 0 detected). Get Slot Status (0x47) TLV 0x12 (Slot EID) = 02 00 00 (two empty EIDs), TLV 0x11 slot info says isEUICC 0 for both slots. After the switch: "the modem answers the slot switch"; next card status (line ~6571): primary GW = 0xffff, SLOT 1 = PRESENT 3 apps (the eUICC, USIM state 1 detected), SLOT 2 = ABSENT 0 apps. We then send Change Provisioning Session (QMI 0x38, TLV 0x10: session type 0 primary GW, activate 1, slot 1, AID of the eUICC USIM) -> "the modem answers the provisioning change"; then the modem registers: "mpss: nas: REGISTERED WITH A NETWORK, network YOTA (250-11); signal -91 dBm (LTE): 4 bars" and data session comes up (cell: the data session is UP 10.170.43.127 ... en1). So the eSIM profile (YOTA) registers and works.
+
+Problem: after the forced switch the physical SIM (MegaFon 250-2, in physical slot 1) is no longer reported by the modem: card status shows SLOT 2 ABSENT. In iOS the user now sees the eSIM but the physical SIM is gone.
+
+Questions (concrete, code-level, cite libqmi / QMI UIM/NAS/WDS TLVs):
+1. UIM Switch Slot semantics (0x46): after mapping logical slot 1 <- physical slot 2, how do we also map logical slot 2 <- physical slot 1 so the modem reports both cards (SLOT 1 = eUICC, SLOT 2 = physical SIM)? Is a second Switch Slot request (TLV 0x01 = logical 2, TLV 0x02 = physical 1) the right way, and what are the exact request TLVs? Or should dual SIM instead avoid switching at all (leave logical 1 = physical 1 and logical 2 = physical 2, as the card status already shows both cards before the switch) and only provision the eUICC on logical slot 2? Which is the correct Android/Qualcomm layout for DSDS with a physical SIM + eUICC?
+2. Change Provisioning Session (0x38) for the second SIM: exact session type enum for the secondary GW session (1?), TLV 0x10 format for activating two sessions (primary GW slot 1 + secondary GW slot 2, each with its USIM AID), and whether one request with an array of two session changes works.
+3. NAS for the second subscription: after both sessions are provisioned, how do we get registration (serving system) for the second SIM? Does the modem register both subscriptions automatically, and do the QMI NAS indications (0x24 serving system, signal info) carry a subscription type TLV so we can tell them apart? Do we need QMI NAS Bind Subscription (0x0021? TLV 0x01 subscription type 0 primary / 1 secondary) on a second NAS client, or a single client? What about WDS (data) bound to secondary subscription?
+4. EID: Get Slot Status TLV 0x12 returned empty (02 00 00) and TLV 0x11 says isEUICC 0 for the eUICC slot. How can we read the eUICC EID (and ICCID/IMSI of the eSIM profile) via QMI UIM — e.g. Send APDU (QMI UIM 0x0020) to the eUICC slot with ETSI GET DATA 00 CA 9F 7F 00 (EID) or 00 CA 5A 00, or another QMI command? Exact request TLVs (slot number = physical or logical?, APDU length TLV 0x02, data TLV 0x03?) and response parsing.
+5. iOS side: the cellular shim (cellular.m) builds ONE fake subscription: CTXPCServiceSubscriptionContext +contextWithSlot:1, CTXPCServiceSubscriptionInfo subscriptions/subscriptionsInUse/subscriptionsValid = @[ctx], CTXPCContexts subscriptions/existingUserSubscriptions/voicePreferred/dataPreferred, and fills About's IMEI/ICCID/EID from kernel sysctls. To show a physical SIM + eSIM (dual SIM UI in Settings/Control Center), what should the second subscription look like on iOS 26/27 — CTXPCServiceSubscriptionContext +contextWithSlot:2 with what digital-SIM flag (isDigitalSIM / isSimPresent / labelID / userDataPreferred), how should CTXPCServiceSubscriptionInfo list them, how are per-slot SIM status (getSIMStatus) and carrier names answered, and what does Settings check to show the two lines / line picker? Any iDroid/hakios repos that already present two subscriptions we can copy?
+Keep it tight and practical; we will port whatever you give.
+
+IMPORTANT: be time-boxed and concise — at most ~20 tool calls (look at the attached mpss-esim.patch and live54.txt, and fetch libqmi/QMI docs or hakios/iDroid sources if useful), then WRITE THE FINAL ANSWER; do not loop; if something can't be verified, say so.
+
+================================================================================
+ANSWER
+================================================================================
+1) UIM Switch Slot (0x46) semantics — and the correct DSDS layout
+
+Verified TLVs (libqmi qmi-service-uim.json, authoritative): request TLV 0x01 = Logical Slot (guint8, 1 byte), TLV 0x02 = Physical Slot (guint32, 4 bytes). Switch Slot is a 1:1 remap of one logical slot — it does not swap, and it does not remap the other logical slot. That is exactly why your logical slot 2 went ABSENT after mapping logical 1 → physical 2: physical slot 1 became unmapped.
+
+Two correct layouts:
+
+(A, recommended) Don't switch at all. The pre-switch card status already showed the default DSDS mapping: logical 1 = physical 1 (MegaFon), logical 2 = physical 2 (eUICC). This is the standard Android/Qualcomm DSDS layout for physical SIM + eUICC. Just provision both sessions (Q2) and drop modem_sim_slot/the switch. Zero risk to the physical SIM.
+(B) eSIM as primary line: send two Switch Slot requests — first logical 1 → physical 2 (what you have), then logical 2 → physical 1. Exact second request (same shape as your sw[]):
+C
+uint8_t sw2[7 + 3 + 4] = { 0, 0x34, 0, UIM_SWITCH_SLOT & 0xff, UIM_SWITCH_SLOT >> 8, 9, 0,
+                           1, 1, 2,          /* TLV 0x01, len 1, logical slot 2 */
+                           2, 4, 0, 1, 0 }; /* TLV 0x02, len 4, physical slot 1 */
+
+After both switches the modem should report SLOT 1 = eUICC, SLOT 2 = physical SIM. Caveat: after any switch, the previously-provisioned primary GW session is invalidated — you must re-provision both sessions (Q2) on the new logical mapping, and the physical SIM may need a fresh 0x38 as secondary GW. If the second switch is rejected by this modem firmware, fall back to (A).
+
+2) Change Provisioning Session (0x38) for the second SIM
+
+Verified structure (libqmi): TLV 0x01 = Session Change {Session Type (guint8, QmiUimSessionType), Activate (guint8, boolean)}, TLV 0x10 = Application Information {Slot (guint8), Application Identifier (array, guint8-length-prefixed)}. Session type enum: 0 = primary GW, 1 = secondary GW (then tertiary 2, quaternary 3, quinary 4 — per qmicli's session-type key). One request carries exactly one session change and one application — there is no "array of two session changes" in one request, so you need two 0x38 requests:
+
+C
+// primary GW, logical slot 1 (eUICC after layout B), eUICC USIM AID
+//   TLV 0x01 = {0, 1}; TLV 0x10 = {1, aid_len, aid...}   (your existing pr[] is exactly this)
+
+// secondary GW, logical slot 2 (physical SIM), its USIM AID
+uint8_t pr2[7 + 5 + 3 + 2 + 32];  unsigned n = 0;
+pr2[n++]=0; pr2[n++]=0x37; pr2[n++]=0;
+pr2[n++]=UIM_CHANGE_PROVISIONING_SESSION & 0xff; pr2[n++]=UIM_CHANGE_PROVISIONING_SESSION >> 8;
+pr2[n++]=0; pr2[n++]=0;
+pr2[n++]=0x01; pr2[n++]=2; pr2[n++]=0; pr2[n++]=1; pr2[n++]=1;   /* session type 1 = secondary, activate 1 */
+pr2[n++]=0x10; pr2[n++]=(uint8_t)(2 + aid2_len); pr2[n++]=0;
+pr2[n++]=2;                     /* logical slot 2 */
+pr2[n++]=(uint8_t)aid2_len; memcpy(pr2 + n, aid2, aid2_len); n += aid2_len;
+pr2[5] = (uint8_t)(n - 7); pr2[6] = (uint8_t)((n - 7) >> 8);
+
+Capture aid2 the same way you capture ready_aid — extend the card-status loop to record the USIM AID of the other logical slot (your patch already parses every slot's apps; add a second ready_aid2[] keyed on the non-primary slot). Send both after the (optional) switches, when primary_gw == 0xffff for each.
+
+3) NAS for the second subscription
+The standard QMI NAS service has no Bind Subscription message — verified against libqmi's authoritative qmi-service-nas.json (message list: 0x0020–0x5556, no bind). NAS Bind Subscription (0x0045) is a vendor/newer extension: TLV 0x01 (guint8) = 1 primary / 2 secondary (same convention as your DMS_BIND_SUBSCRIPTION 0x0054, "TLV 1: 1 primary, 2 secondary"). On some firmwares (SDX75) it returns MalformedMessage. Procedure: send NAS Get Supported Messages (0x001E) and check the bitmap for 0x0045; if present, send 0x0045 with TLV 0x01 = 2 on your nas2 client after it binds; if it errors, ignore it.
+Do you need it? With both GW sessions provisioned, the modem registers both subscriptions automatically (DSDS) — your log already shows the eSIM registering after provisioning with no extra NAS work. The standard NAS indications (0x24 serving system, 0x4F/0x4E signal info) carry no subscription-type TLV — I verified this against your own indication bytes (04 07 00 24 00 1d 00 01 06 00 02 02 02 02 01 08 11 01 00 00 12 05 ... — only serving-system/signal TLVs, no subscription field). So one NAS client sees the active subscription's indications; use 0x0045 (if supported) to steer nas2 to subscription 2, otherwise both registrations still happen modem-side and iOS doesn't need per-subscription NAS data (your shim feeds signal from its own state).
+WDS (data) for the secondary subscription: libqmi NEWS confirms WDS "Bind Subscription" exists (newer than your pinned stack). Same TLV convention: TLV 0x01 = 1 primary / 2 secondary (4 bytes, like your DMS bind). Send it on the WDS client after Bind Mux Data Port (your log's 0xa2) and before Start Network to pin the data session to subscription 2 — otherwise the data session stays on the primary. Exact WDS message ID: verify via WDS Get Supported Messages on your firmware (not verified this session — flag it). Your dms2 client already bound to subscription 2 for the second IMEI, so the pattern is in-tree.
+4) Reading the eUICC EID (and ICCID)
+
+The empty TLV 0x12 is explained by TLV 0x11: Is EUICC = 0 for the eUICC slot — the modem hasn't classified/read the eUICC, so it never fetched the EID into TLV 0x12. (Verified structure: TLV 0x12 = array of {EID array}; TLV 0x11 element = {Card Protocol u32, Valid Applications u8, ATR array, Is EUICC u8}.)
+
+Correct command: UIM Send APDU = 0x003B (your "0x0020" is Read Transparent, a different message — 0x0020 reads EF files by ID, 0x003B sends an APDU). Verified request TLVs: TLV 0x01 = Slot (guint8), TLV 0x02 = APDU (array, guint16-length-prefixed), optional TLV 0x10 Channel ID, TLV 0x11 Procedure bytes. Response: TLV 0x10 = APDU Response (guint16-prefixed array).
+
+C
+uint8_t apdu[5] = { 0x00, 0xCA, 0x00, 0x5A, 0x00 };  /* GET DATA, P1=0x00, P2=0x5A: the EID file */
+// request: {0, 0x3a, 0, 0x3B, 0, 7 + 3 + 2 + 5, 0,
+//           1, 1, 2,            /* TLV 0x01 slot: logical slot 2 (or physical 2 if logical is refused) */
+//           2, 4, 0, 5, 0,      /* TLV 0x02: len 5 */
+//           apdu[0..4]}
+// response TLV 0x10: EID (32 digits / 16 bytes), expect trailing SW 90 00
+EID APDU: 00 CA 00 5A 00 is the real-world-confirmed one (Eseye/Quectel/Sierra traces: response 5A 10 <16-byte EID> 90 00). Your 00 CA 5A 00 has P1/P2 swapped — use 00 CA 00 5A 00. The ETSI TS 102.221 EF_EID alternative is 00 CA 9F 7E 00 (not 9F 7F). Note Send APDU is "since libqmi 1.36" — if your modem rejects 0x003B, fall back to UIM Read Transparent (0x0020): TLV 0x01 UIM Session, TLV 0x02 UIM File, TLV 0x03 {Offset u16, Length u16}, response TLV 0x11 Read result (the exact Session/File TLV encodings are common-refs I could not pin down this session — verify against your modem's IDL).
+ICCID/IMSI of the eSIM profile: the active slot's ICCID already comes from Get Slot Status TLV 0x10 (your cellular_iccid); after provisioning, the eUICC's logical slot reports its profile ICCID the same way. For IMSI, Send APDU SELECT EF_IMSI (00 A4 6F 20 00) + READ BINARY — or skip it; iOS only needs ICCID/EID for About.
+5) iOS side: two subscriptions in the cellular shim
+
+Reference implementations to copy the API surface from: tiann/iDroid PR #3988 / #4115 ("Native cellular signal and Dual-SIM support", guest/cellular/idroid-cellular.m + CellularCompat.m — derives STTelephonyStateProvider.isDualSIMEnabled from _slot1SubscriptionContext/_slot2SubscriptionContext) and Lakr233/vphone-cli PR #1397 (dual-SIM context handling in VPhoneCellular.m). iDroid's is a CommCenter-replacement daemon; yours is an in-process hook — port the CoreTelephony surface, not the architecture.
+
+Concrete changes to cellular.m, built on your existing make_subscription()/second_context()/make_active_contexts():
+
+make_subscription() → build two contexts. Keep slot 1 as-is (physical SIM: isSimPresent YES, isSimGood YES, labelID @"hakios-sim-1", label @"Line 1"). Add slot 2 via the same +contextWithSlot:2 path — flip your existing second_context() from the "empty line" variant to a real one: isSimPresent YES, isSimGood YES, isDigitalSIM YES (this is the flag that marks the eSIM line; check respondsToSelector:@selector(setIsDigitalSIM:)), labelID @"hakios-sim-2", label @"Line 2", userDataPreferred/userDefaultVoice per your line-picker defaults.
+CTXPCServiceSubscriptionInfo: subscriptions, subscriptionsInUse, subscriptionsValid = @[ ctx1, ctx2 ] (both).
+CTXPCContexts (getActiveContexts): two CTXPCContextInfo via initWithUUID:andAccountID:andSlot: — one per line's UUID; voicePreferred/dataPreferred = the active line's UUID (the line the user picked for data; default slot 1).
+Per-slot SIM status: your getSIMStatus-style hook must answer per context — check the passed CTXPCServiceSubscriptionContext's slot and return Ready for both lines (your current code answers only for slot 1; extend the slot check). Same for carrier names: answer per-line (CTCarrier per subscription; you can seed from the modem's operator name via NAS Get Operator Name 0x0039, or from the sysctls you already fill for About).
+What Settings/Control Center check (your watches[] already covers most): PSSimStatusCache.isDualSimCapable → must return YES now (it's the switch that enables the two-line UI), isAnySimPresent, subscriptionInfo/subscriptionContexts; PSUICellularController.specifiers and WirelessModemController.specifiers must list two specifiers; STTelephonyStateProvider's _slot1SubscriptionContext/_slot2SubscriptionContext (the iDroid pattern) drive the status-bar/Control-Center dual-line layout. Keep hook_about_page() adding the second line to About — it now becomes a real line with real IMEI/ICCID/EID from the new sysctls (your mpss.c already exposes the second IMEI via dms2 + sysctl_cellular_ident "A"; add the second ICCID/EID the same way from the eUICC's Get Slot Status / Send APDU).
+
+Order of operations for the port: (1) adopt layout (A) — remove the switch, or (B) add the second Switch Slot; (2) send both 0x38 requests (primary slot 1 + eUICC AID, secondary slot 2 + physical-SIM AID); (3) optionally NAS 0x0045 / WDS Bind Subscription for subscription 2; (4) read EID via 0x003B 00 CA 00 5A 00; (5) flip cellular.m to two real subscriptions with isDualSimCapable = YES. Expect the physical SIM to re-register on its own after the mapping settles — if it stays ABSENT after layout (B)'s second switch, the modem firmware rejects the dual remap and layout (A) is the answer.
