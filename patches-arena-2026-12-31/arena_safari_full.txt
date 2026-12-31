@@ -1,0 +1,83 @@
+ARENA.AI ANSWER — Safari heavy-content scroll lag on the pudding port (same thread https://arena.ai/agent/01a2c8ba-9426-779b-b275-1246a85b5c54)
+Mode: Agent; model selector locked, auto-assigned model (not named by page). Attached: /tmp/live43.txt (strings of /tmp/live43.bin). Duration 1m 55s (time-boxed prompt).
+
+================================================================================
+QUESTION
+================================================================================
+Follow-up: SCROLLING HEAVY CONTENT IN SAFARI causes a HARD LAG on our port, while Android on the very same phone scrolls the same pages smoothly. NEW log attached: live43.txt — strings dump (9,644 lines) of /tmp/live43.bin. This boot is the island-experiment build but the kernel is the daily 0ee5f9a8; stack metal2vulkan over Turnip 85fda3b, dd direct, presenter cpu 1 ("MiniIOMobileFramebuffer: the presenter on cpu 1, a slower core"), WebKit.GPU (373) is in the metal whitelist (shown the device).
+
+WHAT THE LOG SHOWS WHILE SAFARI WAS SCROLLING:
+- "MiniIOMobileFramebuffer: 369 frames in 5000 ms (73 a second), 4509 us each in the driver, after 5578 us waiting for the GPU and, 0 of them, 0 us for the next refresh; 231 swaps waited for the ...; 0 swaps came before the GPU work of their surface, 0 of them shown without it; 369 read by the display itself (fb_direct)".
+- pacing: "154 times under 10 ms, 142 under 18, 41 under 26, 26 under 35, 5 longer (the longest 40 ms); half under 12 ms, 95 in 100 under 33 ms; 1 pause". Other windows: "185 frames in 5004 ms (36 a second), 20442 us each in the driver, after 5967 us waiting for the GPU"; "155 frames in 5041 ms (30 a second), 26571 us each in the driver, after 4838 us waiting for the GPU".
+- cputop: "30 s: 49768 ms of CPU in 304 processes; most, ms: kernel_task[0] 16676 backboardd[39] 6314 com.apple.WebKit.WebCon[371] 4510 audiomxd[103] 4301 SpringBoard[32] 3397 ..."; a heavier window: "30 s: 118704 ms of CPU in 306 processes; kernel_task[0] 38564 com.apple.WebKit.WebCon[371] 20497 backboardd[39] 14073 audiomxd[103] 9381 com.apple.WebKit.Networking ...". kernel_task's threads: "frames to the panel: a :22190 frames to the panel:8726 kfffffff0076dcc24:2956 kfffffff007627e78:1035 dlil_input_en0:845" (other window: "frames to the panel: a :10228 frames to the panel:3733 kfffffff0076dcc24:837 ..."). So the kernel_task CPU is the two "frames to the panel" kernel threads (the dd presenter).
+- "dd: per frame: map 0 us, registers 100 us, the wait for the latch 4380 us; 369 frames (3 remaps, 0 kicks, 0 not taken)" (other windows 4335-6559 us per frame, 40-377 frames).
+- 115 "dd: not direct #N" lines during the run, e.g. "dd: not direct #40 (swap 5753, panel 1206x2622, set 0x1 cleared 0x1): L1 s1 1206x2622 BGRA ... L2 s1216 240x426 420v 2 planes ... ours" — many frames fall back to a composed (non-direct) path with a video/YUV layer (fb_yuv).
+- m2v stats for backboardd at the end: "c6510/0 d6510 p308 x109 R173874 D683656 F50655 M3150 C1322 B4 SC w fn609/1 rec296/6 wr13 74K blob seed2604K w1 2608K now2608K FU rps376/591ms max65 rc302/530ms max53 enc0/0ms fu10/3ms max3 vk926/41ms slow4/25ms max11 lib612/38ms tr78ms lk296/6 w6 pre3 ar0/0 dc5 ..."; plus the standing "no-copy buffer of 16384 bytes refused: a copy instead". m2v_rwtime[backboardd]: "m5 708/2242ms max 42830us slow 113; m4 196/10ms max 1513us slow 2; m8 2144/19ms max 181us slow 0; m16 805/38ms max 1664us slow 5; fence waits 745, looks 4859". m2v_rwtime[WebKit.GPU 373]: "m4 273/56ms max 16577us slow 9; m5 304/81ms max 9468us slow 11; m16 248/38ms max 1884us ...".
+- Turnip/front: "gpu2-turnip[com.apple.WebKit.GPU 373]: holds 52 buffers (286 MB ...), 148 surface imports (341 MB), 0 host imports"; "gpu2-turnip[com.apple.WebKit.GPU 373] #400: import 0x121c48000 1638400 bytes is no named surface (inside one at 0 of 0 bytes: no); RW_HOST: 0xe00002c7"; MiniIOSurface: "com.apple.WebKit.GPU[373] port for surface 419 (1008x108) ... 425 (1206x1536) ... (47 ports made)".
+- thermal: "thermal: the guard: 915 tenths C: step 5 of 9" seen during the scroll.
+
+QUESTIONS:
+(1) Why would WebKit/WebContent heavy scrolling lag so hard on this port — is WebKit's tile/scroll rendering going through a slow path (WebKit GPU-process tiling via metal2vulkan, IOSurface stride misalignment from the earlier iDroid PR #128 (IOSurfaceRootUserClient selector 13 returns 0 alignment masks -> {63,63}), BGR10_XR dual-source blending / RGB10A8_2P_XR10 framebuffer-fetch refusals), and what of the earlier iDroid PR #128 list applies here?
+(2) What explains kernel_task 16.7 s / 30 s during a Safari scroll (Copy-on-write page faults? the dd driver? metal2vulkan fences? turnip ioctl?) — the "frames to the panel" threads are the top kernel_task consumers; what should we check in the log, and which of the iDroid fixes to port first?
+(3) A concrete checklist of log lines / experiments (m2v_tele? TU_DEBUG? gpu-trace/diag?) to confirm.
+
+IMPORTANT: be time-boxed and concise. Do at most ~10-15 tool calls, then WRITE THE FINAL ANSWER — do not loop; if something can't be found quickly, say so and give your best hypothesis. Structure: (1) Safari scroll slow path — what of iDroid PR #128 applies and what else; (2) kernel_task "frames to the panel" CPU explanation; (3) checklist / experiments; (4) the single first thing to try.
+
+================================================================================
+ANSWER
+================================================================================
+(1) Safari scroll slow path — what of iDroid PR #128 applies, and what else
+
+The dominant cost is NOT WebKit.GPU tiling alone — it is the dd presenter falling back to a composed ("not direct") path on ~115 of the scroll frames. Each dd: not direct #N line shows a swap with L1 = BGRA panel (direct) + L2 = a 420v YUV layer (e.g. L2 s677 480x852 '420v'). When a frame carries a YUV layer, dd cannot scan out directly; it must compose the YUV layer over the BGRA panel on the GPU first, then present. That serialization is the lag:
+
+The presenter pays GPU-wait (3.5–6 ms) for the composition to finish, then latch-wait (4.4–6.5 ms) for the panel. Sum ≈ 8–12 ms > the 8.3 ms 120 Hz budget → 60–75 fps windows and the 30–36 fps drop windows (where driver time hits 20–26 ms).
+The composition cost lands in backboardd's m2v_rwtime m5: 708 calls / 2242 ms, max 42 830 µs, 113 slow — m5 is the YUV→RGB / surface-blit method. That 42.8 ms tail is a single composition blowing the frame budget.
+WebKit.GPU's own m2v_rwtime m4/m5 are also slow (m4 max 16 577 µs / 9 slow; m5 max 9 468 µs / 11 slow) — WebKit.GPU is doing real GPU work (tile rendering) on top.
+
+What of iDroid PR #128 applies here:
+
+IOSurface stride misalignment (selector 13 → {63,63}) — HIGH relevance, do this first. WebKit.GPU makes 47+ small IOSurface ports (tiles 1008×108, 576×37, 216×216, 1206×1536…) and holds 148 surface imports / 341 MB. If IOSurfaceRootUserClient selector 13 returns zero alignment masks (1-byte alignment), IOSurfaceAlignProperty produces non-64-byte-aligned strides, RgfxIOSurface::placeInPlace() rejects them and falls back to unshared private copies — exactly the tile-surface growth and per-frame GPU cost you see. Port the kernel/iosurface.cpp selector-13 {63,63} fix. This is the single highest-leverage iDroid #128 item for Safari scroll.
+BGR10_XR dual-source blending + RGB10A8_2P_XR10 framebuffer-fetch refusals — MEDIUM-HIGH. WebKit.GPU renders wide-color web tiles; if these pipelines are refused (the iDroid #113/#20 refusal class), WebKit.GPU retries or falls back. Your log doesn't show explicit refused lines for WebKit.GPU in what I checked, but the m4/m5 slow tails are consistent with retry/fallback. Grep the log for refused near WebKit.GPU; if present, port the m2v metal2vulkan.patch BGR10_XR first_alpha + RGB10A8_2P_XR10 own-inputs subpassLoad fixes.
+MACH_PORT_DEAD (kernel/ipc.cpp) — MEDIUM. Causes deterministic WebKit.GPU traps. Grep for WebKit.GPU aborts/signals; if any, port the port_type/port_deallocate MACH_PORT_DEAD fix.
+The YUV composition itself is not an iDroid #128 item — it's the backboardd dd-compose path. But it's the actual lag source, so it needs its own fix (see below).
+
+What else (beyond #128): The dd: not direct fallback is the real culprit. Android scrolls the same pages smoothly because its SurfaceFlinger composes YUV+layered content through a different presenter path that doesn't serialize GPU-composition → panel-latch the same way. On your port, reduce the number of frames that need composition (fewer YUV layers per swap, or make the YUV layer direct-scanout-compatible), and/or overlap composition with the latch rather than serializing.
+
+(2) kernel_task "frames to the panel" CPU — explanation
+
+It is the dd direct-presenter kernel threads, and the cost is the panel latch-wait, not copy-on-write faults or m2v/Turnip ioctls.
+
+The cputop breakdown is explicit: kernel_task[0] 16.7 s / 30 s and 38.5 s / 30 s, and kernel_task's threads are dominated by frames to the panel: a :22190 and frames to the panel:8726 (plus a couple of MMIO/dlil_input threads). These two threads are the dd presenter.
+The per-frame cost confirms it: dd: per frame: … the wait for the latch 4380–6559 us. The presenter blocks/polls on the panel frame latch. At 120 Hz the latch arrives every ~8.3 ms; waiting 4.4–6.5 ms per frame means the presenter thread is resident and accumulating CPU across every frame — and during Safari scroll every frame pays this because the composed path changes the presenter's timing.
+It is not primarily m2v fences or Turnip ioctls: those would show as the kfffffff… threads or backboardd/WebKit.GPU CPU, not as the named "frames to the panel" threads. The log names the presenter threads as the top consumers, and the latch-wait is the per-frame figure.
+Why it's worse during Safari scroll: scroll produces frames with YUV layers → dd: not direct → the presenter must wait for GPU composition before it can present, then wait for the latch. The latch-wait grows (4.4→6.5 ms across windows) and the thread CPU climbs. On a quiet screen the presenter waits less.
+
+What to check in the log: correlate the dd: not direct #N count with the wait for the latch figure and the kernel_task CPU in the same window. If "not direct" frames and latch-wait rise together, the composed-path serialization is the cause. Also check whether the presenter thread is spinning (busy) vs blocked — if spinning, moving it off cpu 1 or adding a yield/sleep helps; if blocked, the fix is reducing composed frames.
+
+Which iDroid fixes to port first (order): (1) iosurface.cpp selector-13 {63,63} (kills tile-surface growth + private-copy fallback); (2) the m2v BGR10_XR/RGB10A8_2P_XR10 pipeline fixes if refused lines appear; (3) ipc.cpp MACH_PORT_DEAD if WebKit.GPU traps appear. The dd-compose serialization is a your-port fix, not an iDroid #128 item.
+
+(3) Checklist / experiments
+
+Log lines to confirm (grep live43.txt / next boot):
+
+dd: not direct #N count and the L2 … '420v' layer sizes — is the YUV layer forcing composition every frame?
+dd: per frame: … the wait for the latch — does it rise with "not direct" frames?
+m2v_rwtime[backboardd] m5 max/slow — is the 42.8 ms YUV-composition tail recurring?
+m2v_rwtime[com.apple.WebKit.GPU 373] m4/m5 — is WebKit.GPU itself slow, or is it waiting?
+no-copy buffer of 16384 bytes refused: a copy instead — recurring for backboardd and WebKit.GPU; each refusal adds a CPU copy before the GPU path. Count them per window.
+MiniIOSurface: … port for surface — tile count/growth (47→148 imports).
+thermal: the guard: 915 tenths C — thermal is hitting 91.5 °C / step 5 of 9 during scroll; this throttles the GPU and CPU, compounding the lag. Check whether the scroll lag correlates with guard steps.
+Any refused / WebKit.GPU abort / MACH_PORT_DEAD near WebKit.GPU.
+
+Experiments (boot args / flags):
+
+gpu-trace=1 diag=1 — pass-level timings; will show whether the lag is the YUV-composition pass, a WebKit.GPU tile pass, or the presenter latch.
+TU_DEBUG=1 — Turnip debug, to see if the YUV surface import/blit is the slow op.
+m2v_tele/telemetry (the native_bridge_metal_telemetry row) — per-pass GPU begin/end; confirm m5 is the YUV conversion.
+Thermal: confirm the 91.5 °C guard step. If thermal is the compounding factor, raise th_gtrip/thermal thresholds (your cmdline has th_gtrip=850) or improve GPU cooling assumptions — but only after fixing the composition path, since thermal alone won't explain Android scrolling smoothly on the same phone.
+Presenter: try moving the presenter off cpu 1 (your bindDrawer(0,"the presenter") patch at MiniIOMobileFramebuffer.cpp:2500 indexes the loader CPU). If the presenter thread is spinning, a faster core or a yield may cut kernel_task CPU — but the real fix is fewer composed frames.
+(4) The single first thing to try
+
+Port the iDroid PR #128 kernel/iosurface.cpp selector-13 alignment fix ({63, 63}) and re-run the same Safari scroll. Rationale: WebKit.GPU is making 47+ small IOSurface tiles and holding 148 surface imports / 341 MB; if those strides are misaligned, every tile falls back to an unshared private copy, which directly inflates WebKit.GPU's m4/m5 GPU time, grows the surface imports, and forces the extra GPU work that the dd presenter then waits on before latching. It is the smallest, highest-leverage iDroid #128 change, it targets the exact WebKit.GPU tile path, and it should reduce both the GPU-wait and the latch-wait in one shot. If after this the dd: not direct count and latch-wait are still high, the next target is the dd-compose serialization itself (make the YUV layer direct-scanout-compatible or overlap composition with the latch).
+
+Caveat: I could not verify from the log alone whether the {63,63} fix is already applied in your kernel (your kernel is 0ee5f9a8, the iDroid fix is a separate commit) — check your kernel/iosurface.cpp selector-13 return value before assuming it's missing. If it's already there, the next single target is the backboardd m5 YUV-composition tail (the 42.8 ms spike) via gpu-trace=1 diag=1.
