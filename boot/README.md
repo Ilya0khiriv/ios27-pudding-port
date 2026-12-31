@@ -1,3 +1,7 @@
+# Compiled boot files (latest build, 2026-12-31 10:37 UTC, kernel mach.ufs-root-2adda6e4424f, GPU completion IRQ)
+
+- `boot_b-avb.img` = `boot_b-2adda6e4-irq.img` (100663296 B, sha256 588740202655f940afdf23e02683dbceb0273eb8f008005b9c6899d607e4eafb) — kernel with the async GPU path ported from SiLeDeAnSha 09a61980: GIC SPI 332 (kgsl_3d0_irq) completion IRQ attached (`dgpu: GIC SPI 332 (kgsl_3d0_irq) attached (mask 33d283c2)`), fence wait sleeps on the IRQ channel (BoardGPU gpuWait -> hakios_gpu_wait -> gen8_gpu_wait; 80 us spin then assert_wait_deadline 2 ms slices) instead of 200 us polling; RBBM_INT_0_MASK/CLEAR with storm guard; boot-arg gpu_irq=0 disables. th_gtrip=880 cmdline. Flashed and booted: launchd.darwin.1, `waiting for the GPU` 159 us (was 3.9-6 ms).
+
 # Compiled boot files (latest build, 2026-12-31 10:05 UTC, kernel mach.ufs-root-0ee5f9a808ec, th_gtrip=880)
 
 - `boot_b-avb.img` = `boot_b-0ee5f9a8-th880.img` (100663296 B, sha256 a792f5fef8f8d5d6926de8b754c24d1809da16795754ebefc9c28433fd6084b3) — daily cmdline with `th_gtrip=880` (thermal guard trips at 88 C instead of 85 C, per the SiLeDeAnSha base), island tweak back to masksToBounds=NO. Flashed and booted (launchd, host clock 19.2 MHz, presenter cpu 1).
