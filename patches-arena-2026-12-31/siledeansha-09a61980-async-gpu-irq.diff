@@ -1,0 +1,1273 @@
+diff --git a/drivers/board/adreno.c b/drivers/board/adreno.c
+index 627531ef..d9d0a28d 100644
+--- a/drivers/board/adreno.c
++++ b/drivers/board/adreno.c
+@@ -3150,13 +3150,18 @@ extern void hakios_gen8_address_free(uint64_t address, uint64_t size);
+ extern void hakios_gen8_space(uint64_t *used, uint32_t *live, uint64_t *largest, unsigned *holes, unsigned *most,
+     uint64_t *lost, uint32_t *refused);
+ extern bool hakios_gen8_map(uint64_t address, uint64_t phys, bool read_only);
++extern bool hakios_gen8_map_range(uint64_t address, uint64_t phys, uint64_t bytes, bool read_only);
+ extern void hakios_gen8_mapped(void);
+ extern bool hakios_gen8_unmap(uint64_t address, uint64_t size);
++extern void hakios_gen8_unmap_defer(uint64_t address, uint64_t size);
++extern bool hakios_gen8_unmap_flush(void);
+ extern void hakios_gen8_to_memory(void *start, uint64_t size);
+ extern uint32_t hakios_gen8_submit(const uint64_t *addresses, const uint32_t *words, uint32_t count);
+ extern bool hakios_gen8_done(uint32_t fence);
++extern bool hakios_gen8_wait(uint32_t fence, uint64_t timeout_ms);
+ extern uint32_t hakios_gen8_last(void);
+ extern void hakios_gen8_worked(uint64_t *microseconds, uint32_t *submissions, uint32_t by[7]);
++extern void hakios_gen8_stats(uint32_t *mhz, uint64_t *irqs, uint32_t *busy_pct);
+ extern void hakios_gen8_report(const char *why);
+ extern bool hakios_gen8_recover(void);
+ extern void hakios_gen8_gpu_stop(void);
+@@ -3629,6 +3634,23 @@ hakios_gpu_map(uint64_t address, uint64_t phys, bool read_only)
+ 	return space_map(&core_space, address, phys, PTE_CORE | (read_only ? PTE_READ_ONLY : 0));
+ }
+ 
++bool
++hakios_gpu_map_range(uint64_t address, uint64_t phys, uint64_t bytes, bool read_only)
++{
++#if defined(KERNEL) && !defined(FAKEKERNEL_H)
++	if (GEN8_ACTIVE()) {
++		return hakios_gen8_map_range(address, phys, bytes, read_only);
++	}
++#endif
++	uint64_t flags = PTE_CORE | (read_only ? PTE_READ_ONLY : 0);
++	for (uint64_t offset = 0; offset < bytes; offset += 4096) {
++		if (!space_map(&core_space, address + offset, phys + offset, flags)) {
++			return false;
++		}
++	}
++	return true;
++}
++
+ void
+ hakios_gpu_mapped(void)
+ {
+@@ -3641,6 +3663,46 @@ hakios_gpu_mapped(void)
+ 	space_commit(&core_space);
+ }
+ 
++void
++hakios_gpu_unmap_defer(uint64_t address, uint64_t size)
++{
++#if defined(KERNEL) && !defined(FAKEKERNEL_H)
++	if (GEN8_ACTIVE()) {
++		hakios_gen8_unmap_defer(address, size);
++		return;
++	}
++#endif
++	for (uint64_t offset = 0; offset < size; offset += 4096) {
++		space_map(&core_space, address + offset, 0, 0);
++	}
++}
++
++bool
++hakios_gpu_unmap_flush(void)
++{
++#if defined(KERNEL) && !defined(FAKEKERNEL_H)
++	if (GEN8_ACTIVE()) {
++		return hakios_gen8_unmap_flush();
++	}
++#endif
++	uint32_t context = smmu_context(&core_space);
++
++	space_commit(&core_space);
++	if (!gpu_kept) {
++		return true;
++	}
++	wr(smmu.base + context + SMMU_CB_TLBIASID, core_space.context);
++	wr(smmu.base + context + SMMU_CB_TLBSYNC, 1);
++	for (int i = 0; i < 1000 && (rd(smmu.base + context + SMMU_CB_TLBSTATUS) & 1); i++) {
++		spin_us(10);
++	}
++	if (rd(smmu.base + context + SMMU_CB_TLBSTATUS) & 1) {
++		printf("adreno: gpu: the SMMU's batched TLB sync did not complete\n");
++		return false;
++	}
++	return true;
++}
++
+ bool
+ hakios_gpu_unmap(uint64_t address, uint64_t size)
+ {
+@@ -3700,6 +3762,60 @@ hakios_gpu_done(uint32_t fence)
+ 	return (int32_t)(*word - fence) >= 0;
+ }
+ 
++bool
++hakios_gpu_wait(uint32_t fence, uint64_t timeout_ms)
++{
++#if defined(KERNEL) && !defined(FAKEKERNEL_H)
++	if (GEN8_ACTIVE()) {
++		return hakios_gen8_wait(fence, timeout_ms);
++	}
++	if (fence == 0 || hakios_gpu_done(fence)) {
++		return true;
++	}
++	if (timeout_ms == 0) {
++		return false;
++	}
++	uint64_t began = mach_absolute_time(), patience = 0;
++	nanoseconds_to_absolutetime(timeout_ms * NSEC_PER_MSEC, &patience);
++	unsigned poll_us = 50;
++	for (;;) {
++		if (hakios_gpu_done(fence)) {
++			return true;
++		}
++		if (mach_absolute_time() - began >= patience) {
++			return false;
++		}
++		delay_for_interval(poll_us, NSEC_PER_USEC);
++		if (poll_us < 200) {
++			poll_us = MIN(200u, poll_us * 2u);
++		}
++	}
++#else
++	(void)timeout_ms;
++	return hakios_gpu_done(fence);
++#endif
++}
++
++void
++hakios_gpu_stats(uint32_t *mhz, uint64_t *irqs, uint32_t *busy_pct)
++{
++#if defined(KERNEL) && !defined(FAKEKERNEL_H)
++	if (GEN8_ACTIVE()) {
++		hakios_gen8_stats(mhz, irqs, busy_pct);
++		return;
++	}
++#endif
++	if (mhz != NULL) {
++		*mhz = hakios_adreno_core_mhz();
++	}
++	if (irqs != NULL) {
++		*irqs = 0;
++	}
++	if (busy_pct != NULL) {
++		*busy_pct = 0;
++	}
++}
++
+ uint32_t
+ hakios_gpu_last(void)
+ {
+@@ -4399,6 +4515,76 @@ blocks_of_board(void)
+ 	return true;
+ }
+ 
++/*
++ * Opt-in read-only probe of SM8850 MDSS DPU 13.0 (boot-arg dpu_probe=1): identifies which SSPP
++ * and CTL pipes are actively scanning out the UEFI splash framebuffer (0xFC800000) and whether
++ * SRC0_ADDR holds a physical address or an MDSS SMMU IOVA. Makes zero writes to MDSS registers.
++ */
++static void
++hakios_dpu_probe(void)
++{
++#if defined(KERNEL) && !defined(FAKEKERNEL_H)
++	uint32_t probe = 0;
++
++	if (!PE_parse_boot_argn("dpu_probe", &probe, sizeof(probe)) || probe == 0) {
++		return;
++	}
++	if (!hakios_display_scan_start()) {
++		printf("dpu-probe: display clocks/GDSC not ready, skipping MDSS read\n");
++		return;
++	}
++	const uint64_t mdss_pa = 0x09800000ull;
++	vm_offset_t ver_va = ml_io_map(mdss_pa, 0x2000);
++	if (ver_va == 0) {
++		printf("dpu-probe: failed to map MDSS base\n");
++		return;
++	}
++	uint32_t mdss_ver = rd(ver_va + 0x0000);
++	uint32_t mdp_ver = rd(ver_va + 0x1000);
++	printf("dpu-probe: MDSS_HW_VER=%#x MDP_HW_VER=%#x intf1_timing=%#x frame=%u line=%u\n",
++	    mdss_ver, mdp_ver,
++	    disp_intf.base ? rd(disp_intf.base + INTF_TIMING_ENGINE_EN) : 0,
++	    disp_intf.base ? rd(disp_intf.base + INTF_FRAME_COUNT) : 0,
++	    disp_intf.base ? rd(disp_intf.base + INTF_LINE_COUNT) : 0);
++
++	vm_offset_t ctl_va = ml_io_map(mdss_pa + 0x20000ull, 0x7000);
++	if (ctl_va != 0) {
++		for (unsigned i = 0; i < 7; i++) {
++			vm_offset_t b = ctl_va + i * 0x1000u;
++			uint32_t l0 = rd(b + 0x00), l1 = rd(b + 0x04), top = rd(b + 0x14);
++			uint32_t flush = rd(b + 0x18), intf = rd(b + 0xf4), fetch = rd(b + 0xfc);
++			if (top || intf || fetch || l0 || l1) {
++				printf("dpu-probe: CTL+%#x: top=%#x flush=%#x intf_act=%#x fetch_act=%#x l0=%#x l1=%#x\n",
++				    0x20000u + i * 0x1000u, top, flush, intf, fetch, l0, l1);
++			}
++		}
++	}
++
++	static const uint32_t sspp_offs[10] = {
++		0x2c000, 0x35000, 0x3e000, 0x47000, 0x98000,
++		0xa1000, 0xaa000, 0xb3000, 0xbc000, 0xc5000
++	};
++	for (unsigned i = 0; i < 10; i++) {
++		vm_offset_t s_va = ml_io_map(mdss_pa + sspp_offs[i], 0x2000);
++		if (s_va == 0) {
++			continue;
++		}
++		for (unsigned sub = 0; sub < 2; sub++) {
++			vm_offset_t b = s_va + sub * 0x1000u;
++			uint32_t src_sz = rd(b + 0x00), out_sz = rd(b + 0x0c);
++			uint32_t addr0 = rd(b + 0x14), stride0 = rd(b + 0x24);
++			uint32_t fmt = rd(b + 0x30), op = rd(b + 0x38);
++			if (src_sz != 0 || addr0 != 0) {
++				printf("dpu-probe: SSPP[%u]+%#x (off %#x): src=%ux%u out=%ux%u addr0=%#x stride=%#x fmt=%#x op=%#x\n",
++				    i, sub * 0x1000u, sspp_offs[i] + sub * 0x1000u,
++				    src_sz & 0xffffu, src_sz >> 16, out_sz & 0xffffu, out_sz >> 16,
++				    addr0, stride0, fmt, op);
++			}
++		}
++	}
++#endif
++}
++
+ void
+ hakios_adreno_init(void)
+ {
+@@ -4411,6 +4597,8 @@ hakios_adreno_init(void)
+ 	uint32_t only = 0, done = 0, failed = 0, keep = 0;
+ 	bool by_itself = false;
+ 
++	hakios_dpu_probe();
++
+ 	if (!hakios_board_has(HAKIOS_HAS_GPU_A660)) {
+ 		return;                 /* no Adreno on this board: nothing to say */
+ 	}
+diff --git a/drivers/board/adreno_gen8.c b/drivers/board/adreno_gen8.c
+index 6abaeb62..ebc5400b 100644
+--- a/drivers/board/adreno_gen8.c
++++ b/drivers/board/adreno_gen8.c
+@@ -33,15 +33,22 @@
+ #include "cmd_db.h"
+ #include "gen8_regs.h"
+ #include "kernel.h"
++#include "log.h"
+ #include "scm.h"
+ 
++/* Route driver logs to xnuloader's live log buffer as well as the kernel console (safe with IRQs off). */
++#define printf hakios_say
++
+ extern const uint8_t *hakios_image_file(const char *dir, const char *name, uint64_t *size, int *disk_out);
+ extern void HakiosGPUStart(void);
+ extern void HakiosGPUStop(void);
+ extern void hakios_tl(const char *format, ...) __printflike(1, 2);
+-extern unsigned int ml_phys_read_word(uint64_t paddr);
+ extern uint32_t gpu_va;
+ extern uint32_t gpu_log;
++extern kern_return_t gic_v3_spi_attach(uint32_t intid, bool edge,
++    void (*handler)(void *context, uint32_t intid), void *context);
++extern void gic_v3_spi_mask(uint32_t intid);
++extern void gic_v3_spi_detach(uint32_t intid);
+ 
+ /* Public entry points delegated from drivers/board/adreno.c when HAKIOS_HAS_GPU_GEN8 is set. */
+ void hakios_gen8_init(void);
+@@ -56,13 +63,18 @@ void hakios_gen8_address_free(uint64_t address, uint64_t size);
+ void hakios_gen8_space(uint64_t *used, uint32_t *live, uint64_t *largest, unsigned *holes, unsigned *most,
+     uint64_t *lost, uint32_t *refused);
+ bool hakios_gen8_map(uint64_t address, uint64_t phys, bool read_only);
++bool hakios_gen8_map_range(uint64_t address, uint64_t phys, uint64_t bytes, bool read_only);
+ void hakios_gen8_mapped(void);
+ bool hakios_gen8_unmap(uint64_t address, uint64_t size);
++void hakios_gen8_unmap_defer(uint64_t address, uint64_t size);
++bool hakios_gen8_unmap_flush(void);
+ void hakios_gen8_to_memory(void *start, uint64_t size);
+ uint32_t hakios_gen8_submit(const uint64_t *addresses, const uint32_t *words, uint32_t count);
+ bool hakios_gen8_done(uint32_t fence);
++bool hakios_gen8_wait(uint32_t fence, uint64_t timeout_ms);
+ uint32_t hakios_gen8_last(void);
+ void hakios_gen8_worked(uint64_t *microseconds, uint32_t *submissions, uint32_t by[7]);
++void hakios_gen8_stats(uint32_t *mhz, uint64_t *irqs, uint32_t *busy_pct);
+ void hakios_gen8_report(const char *why);
+ bool hakios_gen8_recover(void);
+ void hakios_gen8_gpu_stop(void);
+@@ -204,13 +216,18 @@ void hakios_gen8_gpu_stop(void);
+ #define PIPE_BR                         1u
+ #define PIPE_BV                         2u
+ 
+-/* DCVS constants (SM8850 qcom,gpu-pwrlevels-1) */
+-#define DCVS_TICK_MS                    16u
+-#define DCVS_INITIAL                    3u              /* 222 MHz */
+-#define DCVS_BOOST_MIN_HZ               578000000u
+-#define DCVS_BOOST_NS                   (50ull * NSEC_PER_MSEC)
+-#define DCVS_IDLE_NS                    (80ull * NSEC_PER_MSEC)
+-#define DCVS_CEILING_NS                 (50ull * NSEC_PER_MSEC)
++/* DCVS constants (SM8850 qcom,gpu-pwrlevels-1; 8 ms tick with thermally balanced idle/active floors) */
++#define DCVS_TICK_MS                    8u              /* match 120 Hz refresh cadence */
++#define DCVS_INITIAL                    3u              /* 222 MHz / BW 1 cool idle start */
++#define DCVS_ACTIVE_FLOOR               5u              /* 338 MHz / BW 2 active floor (override via gpu_floor=) */
++#define DCVS_BOOST_MIN_HZ               578000000u      /* 578 MHz / BW 3 touch-wakeup burst floor */
++#define DCVS_BOOST_NS                   (100ull * NSEC_PER_MSEC)
++#define DCVS_IDLE_NS                    (150ull * NSEC_PER_MSEC)
++#define DCVS_CEILING_NS                 (32ull * NSEC_PER_MSEC)
++
++/* SM8850 GPU GICv3 SPI interrupt (phone.dts msm_gpu: SPI 0x12c = 300 -> GIC INTID 332, level-high) */
++#define GEN8_GPU_IRQ_INTID              (32u + 0x12cu)
++#define GEN8_RBBM_INT_MASK_DEFAULT      0x33d283c2u
+ 
+ /* ---- OPP & BW tables (verified from Xiaomi 17 phone.dts qcom,gpu-pwrlevels-1 / speed-bin 0xfc) -------- */
+ 
+@@ -364,6 +381,8 @@ struct gen8_smmu_ctx {
+ 	uint32_t cb;
+ 	uint32_t id0;
+ 	bool active;
++	bool dirty_any;
++	uint64_t dirty_bits[GPU_TABLE_PAGES / 64u];
+ };
+ 
+ static uint32_t gen8_gcc_pa, gen8_gpu_pa, gen8_gmu_pa, gen8_gpucc_pa, gen8_cx_misc_pa, gen8_rscc_pa, gen8_smmu_pa, gen8_qfprom_pa;
+@@ -383,17 +402,29 @@ static uint32_t gen8_chip_id = 0x44050a31u;
+ static uint32_t gen8_speed_bin = 0xfcu;
+ static uint32_t gen8_cur_perf = DCVS_INITIAL;
+ static uint32_t gen8_ring_wptr;
++static uint32_t gen8_ring_flushed_wptr;
+ static uint32_t gen8_fence;
+ static uint32_t gen8_hfi_seq;
+ static uint32_t gen8_timed;
+ static uint64_t gen8_ticks;
+ static uint32_t gen8_timed_count;
+ static uint32_t gen8_timed_by[7];
+-static uint32_t gen8_gpu_exact = 1;
++static uint32_t gen8_gpu_exact = 0;     /* default 0: omit trailing CP_WAIT_FOR_IDLE (boot-arg gpu_exact=1 restores) */
++static uint32_t gen8_gpu_pre_wfi = 1;   /* boot-arg gpu_pre_wfi=0: test skipping leading CP_WAIT_FOR_IDLE */
++static uint32_t gen8_gpu_ifpc = 0;      /* default 0: OOB held steady, skip redundant per-submit IFPC marker */
++static uint32_t gen8_gpu_irq_en = 1;    /* boot-arg gpu_irq=0: disable GIC SPI 332 completion interrupt */
+ static uint32_t gen8_gpu_recover;
+ static uint32_t gen8_recoveries;
+ static uint32_t gen8_faults;
+ 
++/* GPU completion IRQ & wait channel state */
++static int gen8_fence_chan;
++static volatile uint32_t gen8_irq_active;
++static volatile uint64_t gen8_irq_count;
++static volatile uint32_t gen8_irq_stuck;
++static uint32_t gen8_rbbm_int_mask = GEN8_RBBM_INT_MASK_DEFAULT;
++static volatile uint32_t gen8_dcvs_busy_pct;
++
+ /* VA free-list allocator (matches adreno.c semantics) */
+ static struct { uint64_t start, size; } gen8_va_free[1024];
+ static unsigned gen8_va_free_count;
+@@ -557,7 +588,19 @@ ring_put_n(uint32_t op, const uint32_t *p, uint32_t n)
+ static void
+ ring_kick(bool verbose)
+ {
+-	g8_cache_sync(gpu_bufs[0].va, gpu_bufs[0].bytes);
++	/* Flush only the ring dwords written since the previous kick instead of all 32 KiB. */
++	uint32_t from = gen8_ring_flushed_wptr;
++	uint32_t to = gen8_ring_wptr;
++	if (to > from) {
++		g8_cache_sync(gpu_bufs[0].va + 4ull * from, 4ull * (to - from));
++	} else if (to < from) {
++		g8_cache_sync(gpu_bufs[0].va + 4ull * from, 4ull * (GEN8_RING_WORDS - from));
++		if (to > 0) {
++			g8_cache_sync(gpu_bufs[0].va, 4ull * to);
++		}
++	}
++	gen8_ring_flushed_wptr = to;
++
+ 	unsigned tries = 0;
+ 	do {
+ 		gw(G8_CP_RB_WPTR, gen8_ring_wptr);
+@@ -629,6 +672,80 @@ smmu_leaf_attr(unsigned perm)
+ 	return attr;
+ }
+ 
++static inline void
++smmu_mark_dirty(struct gen8_smmu_ctx *c, const void *ptr)
++{
++	uintptr_t off = (uintptr_t)ptr - (uintptr_t)c->tva;
++	unsigned page = (unsigned)(off >> 12);
++	if (page < c->tpages && page < GPU_TABLE_PAGES) {
++		c->dirty_bits[page >> 6] |= 1ull << (page & 63u);
++		c->dirty_any = true;
++	}
++}
++
++static void
++smmu_flush_dirty(struct gen8_smmu_ctx *c)
++{
++	if (!c->dirty_any) {
++		return;
++	}
++	unsigned max_words = (c->tpages + 63u) / 64u;
++	if (max_words > (unsigned)(sizeof(c->dirty_bits) / sizeof(c->dirty_bits[0]))) {
++		max_words = (unsigned)(sizeof(c->dirty_bits) / sizeof(c->dirty_bits[0]));
++	}
++	unsigned run_start = 0, run_len = 0;
++	for (unsigned w = 0; w < max_words; w++) {
++		uint64_t bits = c->dirty_bits[w];
++		c->dirty_bits[w] = 0;
++		if (bits == 0) {
++			if (run_len != 0) {
++				FlushPoC_DcacheRegion(c->tva + (vm_offset_t)run_start * 0x1000u,
++				    (size_t)run_len * 0x1000u);
++				run_len = 0;
++			}
++			continue;
++		}
++		if (bits == ~0ull) {
++			unsigned p = w * 64u;
++			unsigned n = (p + 64u <= c->tpages) ? 64u : (c->tpages - p);
++			if (run_len != 0 && run_start + run_len == p) {
++				run_len += n;
++			} else {
++				if (run_len != 0) {
++					FlushPoC_DcacheRegion(c->tva + (vm_offset_t)run_start * 0x1000u,
++					    (size_t)run_len * 0x1000u);
++				}
++				run_start = p;
++				run_len = n;
++			}
++			continue;
++		}
++		while (bits != 0) {
++			unsigned b = (unsigned)__builtin_ctzll(bits);
++			bits &= bits - 1ull;
++			unsigned p = w * 64u + b;
++			if (p >= c->tpages) {
++				break;
++			}
++			if (run_len != 0 && run_start + run_len == p) {
++				run_len++;
++			} else {
++				if (run_len != 0) {
++					FlushPoC_DcacheRegion(c->tva + (vm_offset_t)run_start * 0x1000u,
++					    (size_t)run_len * 0x1000u);
++				}
++				run_start = p;
++				run_len = 1;
++			}
++		}
++	}
++	if (run_len != 0) {
++		FlushPoC_DcacheRegion(c->tva + (vm_offset_t)run_start * 0x1000u, (size_t)run_len * 0x1000u);
++	}
++	c->dirty_any = false;
++	__asm__ volatile ("dsb sy" ::: "memory");
++}
++
+ static bool
+ smmu_tlb_sync(struct gen8_smmu_ctx *c, bool all)
+ {
+@@ -636,40 +753,117 @@ smmu_tlb_sync(struct gen8_smmu_ctx *c, bool all)
+ 	g8_wr(gen8_smmu_va, c->cb + (all ? 0x618u : 0x610u), all ? 0u : c->asid);
+ 	g8_wr(gen8_smmu_va, c->cb + 0x7f0u, 1u);
+ 	__asm__ volatile ("dsb sy" ::: "memory");
++	/* Fast spin first (SM8850 TLBSYNC usually completes in 1-2 us), then 10 us poll up to 10 ms. */
++	for (unsigned s = 0; s < 32; s++) {
++		if ((g8_rd(gen8_smmu_va, c->cb + 0x7f4u) & 1u) == 0u) {
++			__asm__ volatile ("dsb sy" ::: "memory");
++			return true;
++		}
++	}
+ 	bool ok = false;
+ 	(void)g8_poll(gen8_smmu_va, c->cb + 0x7f4u, 1u, 0u, 10000, &ok);
+ 	__asm__ volatile ("dsb sy" ::: "memory");
+ 	return ok;
+ }
+ 
+-static bool
+-smmu_map_4k(struct gen8_smmu_ctx *c, uint64_t iova, uint64_t pa, uint64_t attr)
++static uint64_t *
++smmu_walk_l3(struct gen8_smmu_ctx *c, uint64_t iova, bool alloc)
+ {
+-	if ((iova | pa) & 0xfffu) {
+-		return false;
+-	}
+-	if (iova >= (1ull << c->in_bits)) {
+-		return false;
+-	}
+ 	uint64_t *t = (uint64_t *)c->tva;
+ 	for (unsigned level = c->start_level; level < 3; level++) {
+ 		unsigned shift = 39u - 9u * level;
+ 		unsigned width = (level == c->start_level) ? (c->in_bits - shift) : 9u;
+ 		uint64_t *e = &t[(iova >> shift) & ((1u << width) - 1u)];
+ 		if (*e == 0) {
++			if (!alloc) {
++				return NULL;
++			}
+ 			if (c->tnext >= c->tpages) {
+ 				printf("adreno-gen8: SMMU bank %u table pool full (%u pages) at iova %#llx\n",
+ 				    c->bank, c->tpages, iova);
+-				return false;
++				return NULL;
+ 			}
+ 			*e = (c->tpa + 0x1000ull * c->tnext++) | 3ull;
+-			g8_cache_sync((vm_offset_t)e, 8);
++			smmu_mark_dirty(c, e);
+ 		}
+ 		t = (uint64_t *)(c->tva + ((*e & 0xfffffffff000ull) - c->tpa));
+ 	}
+-	uint64_t *leaf = &t[(iova >> 12) & 511u];
+-	*leaf = (pa == 0 && attr == 0) ? 0ull : (pa | attr);
+-	g8_cache_sync((vm_offset_t)leaf, 8);
++	return t;
++}
++
++static bool
++smmu_map_4k(struct gen8_smmu_ctx *c, uint64_t iova, uint64_t pa, uint64_t attr)
++{
++	if ((iova | pa) & 0xfffu) {
++		return false;
++	}
++	if (iova >= (1ull << c->in_bits)) {
++		return false;
++	}
++	bool clear = (pa == 0 && attr == 0);
++	uint64_t *l3 = smmu_walk_l3(c, iova, !clear);
++	if (l3 == NULL) {
++		return clear;
++	}
++	uint64_t *leaf = &l3[(iova >> 12) & 511u];
++	uint64_t val = clear ? 0ull : (pa | attr);
++	if (*leaf != val) {
++		*leaf = val;
++		smmu_mark_dirty(c, leaf);
++	}
++	return true;
++}
++
++static bool
++smmu_map_range_4k(struct gen8_smmu_ctx *c, uint64_t iova, uint64_t pa, uint64_t bytes, uint64_t attr)
++{
++	if ((iova | pa | bytes) & 0xfffu) {
++		return false;
++	}
++	if (bytes == 0) {
++		return true;
++	}
++	if (iova >= (1ull << c->in_bits) || bytes > (1ull << c->in_bits) - iova) {
++		return false;
++	}
++	bool clear = (pa == 0 && attr == 0);
++	uint64_t done = 0;
++	while (done < bytes) {
++		uint64_t cur_va = iova + done;
++		unsigned idx = (unsigned)((cur_va >> 12) & 511u);
++		unsigned chunk = 512u - idx;
++		uint64_t rem_pages = (bytes - done) >> 12;
++		if (chunk > rem_pages) {
++			chunk = (unsigned)rem_pages;
++		}
++		uint64_t *l3 = smmu_walk_l3(c, cur_va, !clear);
++		if (l3 == NULL) {
++			if (!clear) {
++				return false;
++			}
++			done += (uint64_t)chunk << 12;
++			continue;
++		}
++		bool touched = false;
++		if (clear) {
++			for (unsigned k = 0; k < chunk; k++) {
++				if (l3[idx + k] != 0ull) {
++					l3[idx + k] = 0ull;
++					touched = true;
++				}
++			}
++		} else {
++			uint64_t cur_pa = pa + done;
++			for (unsigned k = 0; k < chunk; k++) {
++				l3[idx + k] = (cur_pa + ((uint64_t)k << 12)) | attr;
++			}
++			touched = true;
++		}
++		if (touched) {
++			smmu_mark_dirty(c, &l3[idx]);
++		}
++		done += (uint64_t)chunk << 12;
++	}
+ 	return true;
+ }
+ 
+@@ -758,6 +952,8 @@ smmu_ctx_up(const char *who, struct gen8_smmu_ctx *c, const struct gen8_buf *buf
+ 	c->slot = slot;
+ 	c->sid = sid;
+ 	c->id0 = id0;
++	bzero(c->dirty_bits, sizeof(c->dirty_bits));
++	c->dirty_any = false;
+ 
+ 	/* Map initial static buffers */
+ 	for (unsigned i = 0; i < nbufs; i++) {
+@@ -766,13 +962,11 @@ smmu_ctx_up(const char *who, struct gen8_smmu_ctx *c, const struct gen8_buf *buf
+ 			printf("adreno-gen8: %s %s pa %#llx exceeds %u-bit OAS\n", who, bufs[i].name, bufs[i].pa, oas);
+ 			return false;
+ 		}
+-		for (uint64_t off = 0; off < bufs[i].bytes; off += 0x1000u) {
+-			if (!smmu_map_4k(c, bufs[i].iova + off, bufs[i].pa + off, attr)) {
+-				return false;
+-			}
++		if (!smmu_map_range_4k(c, bufs[i].iova, bufs[i].pa, bufs[i].bytes, attr)) {
++			return false;
+ 		}
+ 	}
+-	g8_cache_sync(c->tva, (uint64_t)c->tnext * 0x1000ull);
++	smmu_flush_dirty(c);
+ 
+ 	uint64_t page = (id1 & (1u << 31)) ? 0x10000ull : 0x1000ull;
+ 	uint64_t numpage = 1ull << (((id1 >> 28) & 7u) + 1u);
+@@ -1600,6 +1794,7 @@ gen8_cp_start(bool do_self_test)
+ 	delay(1000);
+ 
+ 	gen8_ring_wptr = 0;
++	gen8_ring_flushed_wptr = 0;
+ 	ring_put(pkt7(0x17, 1));                /* CP_THREAD_CONTROL */
+ 	ring_put(0x08000000u);                  /* concurrent binning off */
+ 	ring_put(pkt7(0x48, 7));                /* CP_ME_INIT */
+@@ -1868,9 +2063,13 @@ gen8_submit_framed(const uint64_t *ib, const uint32_t *dwords, uint32_t n, uint3
+ 	gen8_ring_time(seq, 0);
+ 	v = 0x32u; ring_put_n(0x46, &v, 1);             /* CACHE_FLUSH7 */
+ 	v = 0x33u; ring_put_n(0x46, &v, 1);             /* CACHE_INVALIDATE7 */
+-	ring_put_n(0x26, NULL, 0);                      /* CP_WAIT_FOR_IDLE */
++	if (gen8_gpu_pre_wfi) {
++		ring_put_n(0x26, NULL, 0);              /* CP_WAIT_FOR_IDLE */
++	}
+ 	ring_put_n(0x17, &thread, 1);
+-	v = 0x101u; ring_put_n(0x65, &v, 1);            /* CP_SET_MARKER: IFPC off */
++	if (gen8_gpu_ifpc || !gen8_oob_held) {
++		v = 0x101u; ring_put_n(0x65, &v, 1);    /* CP_SET_MARKER: IFPC off */
++	}
+ 	for (uint32_t i = 0; i < n; i++) {
+ 		const uint32_t ibp[3] = { (uint32_t)ib[i], (uint32_t)(ib[i] >> 32), dwords[i] };
+ 		ring_put_n(0x3f, ibp, 3);               /* CP_INDIRECT_BUFFER */
+@@ -1891,9 +2090,11 @@ gen8_submit_framed(const uint64_t *ib, const uint32_t *dwords, uint32_t n, uint3
+ 	const uint32_t bvwait[4] = { 0u, (uint32_t)bv_addr, (uint32_t)(bv_addr >> 32), seq };
+ 	ring_put_n(0x14, bvwait, 4);                    /* BR waits for BV */
+ 	const uint32_t fw[4] = { 0x31u | (1u << 27) | (1u << 31), (uint32_t)fence_addr, (uint32_t)(fence_addr >> 32), seq };
+-	ring_put_n(0x46, fw, 4);                        /* ring timestamp */
++	ring_put_n(0x46, fw, 4);                        /* ring timestamp + IRQ */
+ 	v = 3u; ring_put_n(0x17, &v, 1);                /* BOTH */
+-	v = 0x100u; ring_put_n(0x65, &v, 1);            /* IFPC on */
++	if (gen8_gpu_ifpc || !gen8_oob_held) {
++		v = 0x100u; ring_put_n(0x65, &v, 1);    /* IFPC on */
++	}
+ 	ring_kick(verbose);
+ 	return seq;
+ }
+@@ -2010,7 +2211,64 @@ gen8_hw_init_rest(void)
+ 	    slices, gen8_chip_id, gr(0xae02u), gr(0xb604u));
+ }
+ 
+-/* ---- DCVS frequency governor (16 ms tick, 160..1200 MHz) ---------------------------------------------- */
++/* ---- GPU completion IRQ (SM8850 GICv3 SPI 0x12c -> INTID 332, level-high) ----------------------------- */
++
++static void
++gen8_irq_handler(__unused void *context, uint32_t intid)
++{
++	if (!__atomic_load_n(&gen8_irq_active, __ATOMIC_ACQUIRE) || !gen8_gpu) {
++		gic_v3_spi_mask(intid);
++		return;
++	}
++	uint32_t st = gr(G8_RBBM_INT_0_STATUS);
++	gw(G8_RBBM_INT_CLEAR_CMD, st ? st : 0xffffffffu);
++	/* Guard level-triggered SPI against any sticky error status bit causing an interrupt storm. */
++	uint32_t after = gr(G8_RBBM_INT_0_STATUS) & gen8_rbbm_int_mask;
++	if (after != 0) {
++		gen8_rbbm_int_mask &= ~after;
++		gw(G8_RBBM_INT_0_MASK, gen8_rbbm_int_mask);
++		if (__atomic_add_fetch(&gen8_irq_stuck, 1u, __ATOMIC_RELAXED) >= 64u) {
++			gic_v3_spi_mask(intid);
++			__atomic_store_n(&gen8_irq_active, 0u, __ATOMIC_RELEASE);
++		}
++	}
++	__atomic_add_fetch(&gen8_irq_count, 1ull, __ATOMIC_RELAXED);
++	thread_wakeup((event_t)&gen8_fence_chan);
++}
++
++static void
++gen8_irq_attach(void)
++{
++	if (!gen8_gpu_irq_en || !gen8_gpu || __atomic_load_n(&gen8_irq_active, __ATOMIC_ACQUIRE)) {
++		return;
++	}
++	gen8_rbbm_int_mask = GEN8_RBBM_INT_MASK_DEFAULT;
++	__atomic_store_n(&gen8_irq_count, 0ull, __ATOMIC_RELAXED);
++	__atomic_store_n(&gen8_irq_stuck, 0u, __ATOMIC_RELAXED);
++	gw(G8_RBBM_INT_CLEAR_CMD, 0xffffffffu);
++	gw(G8_RBBM_INT_0_MASK, gen8_rbbm_int_mask);
++	__atomic_store_n(&gen8_irq_active, 1u, __ATOMIC_RELEASE);
++	kern_return_t kr = gic_v3_spi_attach(GEN8_GPU_IRQ_INTID, false, gen8_irq_handler, NULL);
++	if (kr != KERN_SUCCESS) {
++		__atomic_store_n(&gen8_irq_active, 0u, __ATOMIC_RELEASE);
++		printf("adreno-gen8: GIC SPI %u attach failed (%d), using adaptive polling\n",
++		    GEN8_GPU_IRQ_INTID, kr);
++		return;
++	}
++	printf("adreno-gen8: GIC SPI %u (kgsl_3d0_irq) attached (mask %08x)\n",
++	    GEN8_GPU_IRQ_INTID, gen8_rbbm_int_mask);
++}
++
++static void
++gen8_irq_detach(void)
++{
++	if (__atomic_exchange_n(&gen8_irq_active, 0u, __ATOMIC_ACQ_REL)) {
++		gic_v3_spi_detach(GEN8_GPU_IRQ_INTID);
++	}
++	thread_wakeup((event_t)&gen8_fence_chan);
++}
++
++/* ---- DCVS frequency governor (8 ms tick, 160..1200 MHz) ----------------------------------------------- */
+ 
+ static uint64_t
+ gen8_busy_ticks(void)
+@@ -2040,8 +2298,11 @@ gen8_dcvs_thread(void *arg, wait_result_t result)
+ 	(void)result;
+ 	thread_set_thread_name(current_thread(), "hakios-gpu-dcvs");
+ 	uint32_t top = NGPU_OPP - 1u, cur = gen8_cur_perf;
++	uint32_t active_floor = DCVS_ACTIVE_FLOOR;
+ 	(void)PE_parse_boot_argn("gpu_perf_max", &top, sizeof(top));
++	(void)PE_parse_boot_argn("gpu_floor", &active_floor, sizeof(active_floor));
+ 	top = MAX(1u, MIN(top, NGPU_OPP - 1u));
++	active_floor = MAX(1u, MIN(active_floor, top));
+ 
+ 	gmu_wr(GMU_AO_GPU_CX_BUSY_MASK, 0xff000000u);
+ 	gmu_wr(GMU_POWER_COUNTER_SELECT_XO0, (gmu_rd(GMU_POWER_COUNTER_SELECT_XO0) & ~0xffu) | (1u << 5));
+@@ -2052,13 +2313,15 @@ gen8_dcvs_thread(void *arg, wait_result_t result)
+ 		cur = initial;
+ 		gen8_cur_perf = cur;
+ 	}
+-	printf("adreno-gen8: DCVS active (%u..%u MHz, initial %u MHz)\n",
++	printf("adreno-gen8: DCVS active (%u..%u MHz, initial %u MHz, active_floor %u MHz, tick %u ms)\n",
+ 	    gen8_gpu_opps[0].hz / 1000000u, gen8_gpu_opps[top - 1].hz / 1000000u,
+-	    gen8_gpu_opps[cur - 1].hz / 1000000u);
++	    gen8_gpu_opps[cur - 1].hz / 1000000u, gen8_gpu_opps[active_floor - 1].hz / 1000000u, DCVS_TICK_MS);
+ 
+ 	uint64_t last_busy = gen8_busy_ticks(), last_t = mach_absolute_time(), idle_since = last_t;
+-	uint64_t run_ns = 0, boost_until = 0, boost_hz = 0;
+-	uint32_t down = 0, hold = 0;
++	uint64_t run_ns = 0, boost_until = 0, boost_hz = 0, active_until = 0;
++	uint32_t last_fence = gen8_fence;
++	uint32_t down = 0, hold = 0, zero_busy_ticks = 0;
++	bool xo0_warned = false;
+ 
+ 	while (!__atomic_load_n(&gen8_dcvs_stop, __ATOMIC_ACQUIRE)) {
+ 		uint64_t deadline;
+@@ -2076,25 +2339,59 @@ gen8_dcvs_thread(void *arg, wait_result_t result)
+ 		if (ns == 0) {
+ 			continue;
+ 		}
+-		bool pending = !hakios_gen8_done(gen8_fence);
+-		bool active = (busy_ns > 0) || pending;
++		uint32_t fnow = gen8_fence;
++		uint32_t submits = fnow - last_fence;
++		last_fence = fnow;
++		bool pending = !hakios_gen8_done(fnow);
++		bool active = (busy_ns > 0) || (submits > 0) || pending;
++		uint32_t busy_pct = (uint32_t)((busy_ns * 100ull) / ns);
++		__atomic_store_n(&gen8_dcvs_busy_pct, busy_pct, __ATOMIC_RELAXED);
++
++		absolutetime_to_nanoseconds(t, &now_ns);
++		if (submits > 0 || pending) {
++			active_until = now_ns + 80ull * NSEC_PER_MSEC;
++		}
+ 		if (__atomic_exchange_n(&gen8_dcvs_kick, 0, __ATOMIC_RELAXED)) {
+ 			boost_hz = MAX(2ull * gen8_gpu_opps[cur - 1].hz, (uint64_t)DCVS_BOOST_MIN_HZ);
+-			absolutetime_to_nanoseconds(t, &now_ns);
+ 			boost_until = now_ns + DCVS_BOOST_NS;
+ 		}
+-		absolutetime_to_nanoseconds(t, &now_ns);
+-		uint32_t floor_lvl = now_ns < boost_until ? gen8_level_for(boost_hz, top) : 1u;
++
++		uint32_t floor_lvl = 1u;
++		if (now_ns < active_until) {
++			floor_lvl = MAX(floor_lvl, active_floor);
++		}
++		if (now_ns < boost_until) {
++			floor_lvl = MAX(floor_lvl, gen8_level_for(boost_hz, top));
++		}
++
++		/*
++		 * Fallback if GMU XO0 busy counter reads 0 under active submission load:
++		 * scale up by submission rate so the GPU can never stay pinned at low OPP.
++		 */
++		if (busy_ns == 0 && submits >= 3u) {
++			if (++zero_busy_ticks >= 4u && !xo0_warned) {
++				xo0_warned = true;
++				printf("adreno-gen8: DCVS note: XO0 busy counter 0 under %u submits/%llu ms, using submit-rate boost\n",
++				    submits, ns / NSEC_PER_MSEC);
++			}
++		} else if (busy_ns > 0) {
++			zero_busy_ticks = 0;
++		}
++
+ 		uint64_t need = busy_ns * gen8_gpu_opps[cur - 1].hz * 2ull / ns;
+-		run_ns = (busy_ns * 100ull >= ns * 95ull) ? (run_ns + ns) : 0;
++		run_ns = (busy_ns * 100ull >= ns * 88ull) ? (run_ns + ns) : 0;
+ 		uint32_t want = cur;
+-		if (busy_ns * 100ull > ns * 85ull || run_ns >= DCVS_CEILING_NS) {
++		if (busy_ns * 100ull > ns * 82ull || run_ns >= DCVS_CEILING_NS) {
+ 			want = top;
+-		} else if (gen8_level_for(need * 11ull / 10ull, top) > cur) {
+-			want = gen8_level_for(need * 11ull / 10ull, top);
++		} else if (zero_busy_ticks >= 2u && submits >= 8u) {
++			want = MAX(want, MIN(12u, top));        /* 726 MHz / BW 5 */
++		} else if (zero_busy_ticks >= 2u && submits >= 4u) {
++			want = MAX(want, MIN(9u, top));         /* 528 MHz / BW 3 */
++		} else if (gen8_level_for(need * 12ull / 10ull, top) > cur) {
++			want = gen8_level_for(need * 12ull / 10ull, top);
+ 		} else if (active) {
+-			if (cur > 1 && need * 10ull <= (uint64_t)gen8_gpu_opps[cur - 2].hz * 8ull) {
+-				if (++down >= 4u + hold) {
++			if (cur > floor_lvl && need * 10ull <= (uint64_t)gen8_gpu_opps[cur - 2].hz * 7ull) {
++				if (++down >= 6u + hold) {
+ 					want = cur - 1u;
+ 				}
+ 			} else {
+@@ -2113,7 +2410,7 @@ gen8_dcvs_thread(void *arg, wait_result_t result)
+ 		want = MAX(want, floor_lvl);
+ 		if (want != cur) {
+ 			if (gmu_vote_perf(want, gen8_gpu_opps[want - 1].bw, false)) {
+-				hold = want > cur ? 1u : 0u;
++				hold = want > cur ? 2u : 0u;
+ 				cur = want;
+ 				gen8_cur_perf = cur;
+ 			}
+@@ -2130,6 +2427,7 @@ gen8_dcvs_thread(void *arg, wait_result_t result)
+ static void
+ gen8_block_stop(void)
+ {
++	gen8_irq_detach();
+ 	/* Stop DCVS thread first */
+ 	if (__atomic_load_n(&gen8_dcvs_running, __ATOMIC_ACQUIRE)) {
+ 		__atomic_store_n(&gen8_dcvs_stop, 1, __ATOMIC_RELEASE);
+@@ -2174,6 +2472,9 @@ gen8_block_stop(void)
+ void
+ hakios_gen8_quiesce(void)
+ {
++	if (__atomic_exchange_n(&gen8_irq_active, 0u, __ATOMIC_ACQ_REL)) {
++		gic_v3_spi_mask(GEN8_GPU_IRQ_INTID);
++	}
+ 	if (!gen8_cx_up) {
+ 		return;
+ 	}
+@@ -2410,22 +2711,56 @@ hakios_gen8_map(uint64_t address, uint64_t phys, bool read_only)
+ 	return smmu_map_4k(&gpu_smmu, address, phys, attr);
+ }
+ 
++bool
++hakios_gen8_map_range(uint64_t address, uint64_t phys, uint64_t bytes, bool read_only)
++{
++	if (!gpu_smmu.active) {
++		return false;
++	}
++	uint64_t attr = smmu_leaf_attr(GEN8_PERM_R | (read_only ? 0u : GEN8_PERM_W));
++	return smmu_map_range_4k(&gpu_smmu, address, phys, bytes, attr);
++}
++
+ void
+ hakios_gen8_mapped(void)
+ {
+-	__asm__ volatile ("dsb sy" ::: "memory");
++	smmu_flush_dirty(&gpu_smmu);
++}
++
++void
++hakios_gen8_unmap_defer(uint64_t address, uint64_t size)
++{
++	if (!gpu_smmu.active || size == 0) {
++		return;
++	}
++	(void)smmu_map_range_4k(&gpu_smmu, address, 0, size, 0);
+ }
+ 
+ bool
+-hakios_gen8_unmap(uint64_t address, uint64_t size)
++hakios_gen8_unmap_flush(void)
+ {
+ 	if (!gpu_smmu.active) {
+ 		return true;
+ 	}
+-	for (uint64_t off = 0; off < size; off += 0x1000u) {
+-		(void)smmu_map_4k(&gpu_smmu, address + off, 0, 0);
++	smmu_flush_dirty(&gpu_smmu);
++	if (!gen8_kept) {
++		return true;
++	}
++	if (!smmu_tlb_sync(&gpu_smmu, false)) {
++		printf("adreno-gen8: SMMU batched TLB sync failed\n");
++		return false;
+ 	}
+-	__asm__ volatile ("dsb sy" ::: "memory");
++	return true;
++}
++
++bool
++hakios_gen8_unmap(uint64_t address, uint64_t size)
++{
++	if (!gpu_smmu.active) {
++		return true;
++	}
++	(void)smmu_map_range_4k(&gpu_smmu, address, 0, size, 0);
++	smmu_flush_dirty(&gpu_smmu);
+ 	if (!gen8_kept) {
+ 		return true;
+ 	}
+@@ -2453,6 +2788,82 @@ hakios_gen8_done(uint32_t fence)
+ 	return (int32_t)(mem[1] - fence) >= 0;
+ }
+ 
++/*
++ * Wait for `fence` without holding gGPULock:
++ *  1) Brief 80 us spin catches sub-0.1 ms GPU submits with zero scheduler wakeup overhead.
++ *  2) When GIC SPI 332 (kgsl_3d0_irq) is attached, sleep race-free on gen8_fence_chan with a
++ *     2 ms safety slice until deadline; otherwise fall back to adaptive polling (50 -> 200 us).
++ */
++bool
++hakios_gen8_wait(uint32_t fence, uint64_t timeout_ms)
++{
++	if (fence == 0 || hakios_gen8_done(fence)) {
++		return true;
++	}
++	if (timeout_ms == 0 || !gen8_kept) {
++		return false;
++	}
++	uint64_t began = mach_absolute_time(), patience = 0;
++	nanoseconds_to_absolutetime(timeout_ms * NSEC_PER_MSEC, &patience);
++	uint64_t end = began + patience;
++
++	/* Fast spin up to ~80 us for tiny submissions */
++	for (unsigned s = 0; s < 8; s++) {
++		delay(10);
++		if (hakios_gen8_done(fence)) {
++			return true;
++		}
++		if (mach_absolute_time() >= end || !gen8_kept) {
++			return hakios_gen8_done(fence);
++		}
++	}
++
++	uint64_t slice_ticks = 0;
++	nanoseconds_to_absolutetime(2ull * NSEC_PER_MSEC, &slice_ticks);
++	unsigned poll_us = 50;
++
++	for (;;) {
++		uint64_t now = mach_absolute_time();
++		if (now >= end || !gen8_kept) {
++			return hakios_gen8_done(fence);
++		}
++		if (__atomic_load_n(&gen8_irq_active, __ATOMIC_ACQUIRE)) {
++			uint64_t slice = (now + slice_ticks < end) ? (now + slice_ticks) : end;
++			(void)assert_wait_deadline((event_t)&gen8_fence_chan, THREAD_UNINT, slice);
++			if (hakios_gen8_done(fence) || !gen8_kept) {
++				clear_wait(current_thread(), THREAD_AWAKENED);
++				return hakios_gen8_done(fence);
++			}
++			thread_block(THREAD_CONTINUE_NULL);
++			if (hakios_gen8_done(fence)) {
++				return true;
++			}
++		} else {
++			delay_for_interval(poll_us, NSEC_PER_USEC);
++			if (hakios_gen8_done(fence)) {
++				return true;
++			}
++			if (poll_us < 200) {
++				poll_us = MIN(200u, poll_us * 2u);
++			}
++		}
++	}
++}
++
++void
++hakios_gen8_stats(uint32_t *mhz, uint64_t *irqs, uint32_t *busy_pct)
++{
++	if (mhz != NULL) {
++		*mhz = hakios_gen8_core_mhz();
++	}
++	if (irqs != NULL) {
++		*irqs = __atomic_load_n(&gen8_irq_count, __ATOMIC_RELAXED);
++	}
++	if (busy_pct != NULL) {
++		*busy_pct = __atomic_load_n(&gen8_dcvs_busy_pct, __ATOMIC_RELAXED);
++	}
++}
++
+ uint32_t
+ hakios_gen8_last(void)
+ {
+@@ -2519,7 +2930,10 @@ hakios_gen8_submit(const uint64_t *addresses, const uint32_t *words, uint32_t co
+ 	if (room < wanted) {
+ 		return 0;
+ 	}
+-	gen8_collect_times();
++	/* Avoid flushing the 4 KiB scratch timestamp page on every single submit; harvest before ring wrap. */
++	if (gpu_log || (uint32_t)(gen8_fence - gen8_timed) >= 48u) {
++		gen8_collect_times();
++	}
+ 
+ 	/*
+ 	 * Linux upstream a7xx_submit / a8xx_submit always executes userland IBs on BOTH (BR | BV = 3):
+@@ -2529,11 +2943,11 @@ hakios_gen8_submit(const uint64_t *addresses, const uint32_t *words, uint32_t co
+ 	uint32_t seq = gen8_submit_framed(addresses, words, count, 3u, gen8_need_ctx_reset, false);
+ 	gen8_need_ctx_reset = false;
+ 
+-	/* Wake DCVS governor after an idle gap (>= 50 ms) */
++	/* Wake DCVS governor after an idle gap (>= 25 ms) so touch-to-motion boosts immediately */
+ 	uint64_t now = mach_absolute_time(), gap = 0;
+ 	if (gen8_last_submit_abs != 0) {
+ 		absolutetime_to_nanoseconds(now - gen8_last_submit_abs, &gap);
+-		if (gap >= 50ull * NSEC_PER_MSEC) {
++		if (gap >= 25ull * NSEC_PER_MSEC) {
+ 			__atomic_store_n(&gen8_dcvs_kick, 1, __ATOMIC_RELAXED);
+ 			thread_wakeup(&gen8_dcvs_chan);
+ 		}
+@@ -2618,11 +3032,15 @@ hakios_gen8_init(void)
+ 	(void)PE_parse_boot_argn("adreno_keep", &keep, sizeof(keep));
+ 	(void)PE_parse_boot_argn("adreno_return", &ret_after, sizeof(ret_after));
+ 	(void)PE_parse_boot_argn("gpu_exact", &gen8_gpu_exact, sizeof(gen8_gpu_exact));
++	(void)PE_parse_boot_argn("gpu_pre_wfi", &gen8_gpu_pre_wfi, sizeof(gen8_gpu_pre_wfi));
++	(void)PE_parse_boot_argn("gpu_ifpc", &gen8_gpu_ifpc, sizeof(gen8_gpu_ifpc));
++	(void)PE_parse_boot_argn("gpu_irq", &gen8_gpu_irq_en, sizeof(gen8_gpu_irq_en));
+ 	(void)PE_parse_boot_argn("gpu_log", &gpu_log, sizeof(gpu_log));
+ 	(void)PE_parse_boot_argn("gpu_recover", &gen8_gpu_recover, sizeof(gen8_gpu_recover));
+ 	(void)PE_parse_boot_argn("gpu_va", &gpu_va, sizeof(gpu_va));
+ 
+-	printf("adreno-gen8: starting SM8850 Adreno 840v2 bring-up (target level %u, keep=%u)\n", level, keep);
++	printf("adreno-gen8: starting SM8850 Adreno 840v2 bring-up (target level %u, keep=%u, exact=%u pre_wfi=%u ifpc=%u irq=%u)\n",
++	    level, keep, gen8_gpu_exact, gen8_gpu_pre_wfi, gen8_gpu_ifpc, gen8_gpu_irq_en);
+ 
+ 	bool ok = gen8_level1();
+ 	if (ok && level >= 2) ok = gen8_level2();
+@@ -2699,6 +3117,7 @@ hakios_gen8_init(void)
+ 		gen8_timed = 0;
+ 		gen8_need_ctx_reset = true;
+ 		gen8_kept = true;
++		gen8_irq_attach();
+ 
+ 		/* Start DCVS unless gpu_perf pinned a fixed OPP */
+ 		uint32_t fixed = 0;
+diff --git a/drivers/iokit/BoardGPU.cpp b/drivers/iokit/BoardGPU.cpp
+index bc269c5f..d84fdf92 100644
+--- a/drivers/iokit/BoardGPU.cpp
++++ b/drivers/iokit/BoardGPU.cpp
+@@ -49,6 +49,8 @@ extern "C" void flush_dcache64(addr64_t addr, unsigned count, int phys);
+ extern "C" unsigned int vm_page_free_count, vm_page_wire_count;
+ 
+ extern "C" void hakios_tl(const char * format, ...) __printflike(1, 2);
++/* hakios: mirror MiniIOMobileFramebuffer so HakiosGPU stats reach xnuloader's live log buffer */
++#define IOLog(...) hakios_tl(__VA_ARGS__)
+ 
+ extern "C" {
+ /* bsd/dev/board/adreno.c ("the GPU kept on"; declared in bsd/sys/board/input.h, which is not seen from here) */
+@@ -60,14 +62,19 @@ void hakios_gpu_space(uint64_t * used, uint32_t * live, uint64_t * largest, unsi
+     uint64_t * lost, uint32_t * refused);
+ extern uint32_t gpu_va;                 /* boot-arg gpu_va: 0 as before, 1 describe the addresses, 2 also guard them */
+ bool hakios_gpu_map(uint64_t address, uint64_t phys, bool read_only);
++bool hakios_gpu_map_range(uint64_t address, uint64_t phys, uint64_t bytes, bool read_only);
+ void hakios_gpu_mapped(void);
+ bool hakios_gpu_unmap(uint64_t address, uint64_t size);
++void hakios_gpu_unmap_defer(uint64_t address, uint64_t size);
++bool hakios_gpu_unmap_flush(void);
+ void hakios_gpu_to_memory(void * start, uint64_t size);
+ uint32_t hakios_gpu_submit(const uint64_t * addresses, const uint32_t * words, uint32_t count);
+ extern uint32_t gpu_log;
+ bool hakios_gpu_done(uint32_t fence);
++bool hakios_gpu_wait(uint32_t fence, uint64_t timeout_ms);
+ uint32_t hakios_gpu_last(void);
+ void hakios_gpu_worked(uint64_t * microseconds, uint32_t * submissions, uint32_t by[7]);
++void hakios_gpu_stats(uint32_t * mhz, uint64_t * irqs, uint32_t * busy_pct);
+ void hakios_gpu_report(const char * why);
+ bool hakios_gpu_recover(void);
+ void hakios_gpu_stop(void);
+@@ -275,23 +282,20 @@ static struct {
+ static bool
+ gpuWait(uint32_t fence, uint64_t milliseconds)
+ {
+-	uint64_t began = mach_absolute_time(), patience;
+-
+-	nanoseconds_to_absolutetime(milliseconds * NSEC_PER_MSEC, &patience);
+-	for (bool waited = false;; waited = true) {
+-		if (hakios_gpu_done(fence)) {
+-			if (waited) {
+-				gGPUStat.waits++;
+-				gGPUStat.waiting += mach_absolute_time() - began;
+-			}
+-			return true;
+-		}
+-		if (mach_absolute_time() - began >= patience || gGPUReported) {
+-			break;                  /* (a GPU that has stopped answering is not waited for again) */
+-		}
++	if (hakios_gpu_done(fence)) {
++		return true;
++	}
++	if (milliseconds > 0 && !gGPUReported) {
++		uint64_t began = mach_absolute_time();
++
+ 		IOLockUnlock(gGPULock);
+-		delay_for_interval(GPU_ASK_AGAIN_US, NSEC_PER_USEC);
++		bool ok = hakios_gpu_wait(fence, milliseconds);
+ 		IOLockLock(gGPULock);
++		if (ok || hakios_gpu_done(fence)) {
++			gGPUStat.waits++;
++			gGPUStat.waiting += mach_absolute_time() - began;
++			return true;
++		}
+ 	}
+ 	/*
+ 	 * A wait of a second or more that came to nothing: the core has stopped answering. What it
+@@ -519,10 +523,10 @@ struct gpu_kept {
+ 	uint64_t                        address, size, since;
+ 	uint32_t                        flags;
+ };
+-#define GPU_KEPT                48
+-#define GPU_KEPT_BYTES          (160ull << 20)
++#define GPU_KEPT                96
++#define GPU_KEPT_BYTES          (192ull << 20)
+ #define GPU_KEPT_SECONDS        60              /* a buffer not asked for again in so long is let go */
+-#define GPU_KEEP_FROM           (256u << 10)    /* bytes: smaller ones are not worth it */
++#define GPU_KEEP_FROM           (256u << 10)    /* bytes: keep only >= 256 KB render textures (smaller buffers expect zeroed memory) */
+ static TUNABLE(uint32_t, gGPUKeep, "gpu_keep", 1);      /* boot-arg gpu_keep=0 (a test): none kept; gpu_keep=2: kept ones cleared when given again */
+ 
+ class HakiosGPUUserClient : public IOUserClient
+@@ -542,6 +546,7 @@ class HakiosGPUUserClient : public IOUserClient
+ 	uint32_t                fLastFence;             /* this client's last submission */
+ 	bool                    fYields;                /* ... which the next waits for (gpu_fair_ms): not the window server */
+ 	struct gpu_left         fLeft[GPU_LEFT];
++	struct gpu_left         fReapBuf[GPU_LEFT];     /* scratch list for batched reap() under gGPULock (avoids 3.5 KB stack frame) */
+ 	uint32_t                fLeftCount;
+ 	struct gpu_kept         fKept[GPU_KEPT];
+ 	uint64_t                fKeptBytes;
+@@ -684,6 +689,9 @@ HakiosGPUUserClient::freeBuffer(struct gpu_buffer * slot)
+ void
+ HakiosGPUUserClient::reap(void)
+ {
++	struct gpu_left * unmaps = fReapBuf;
++	uint32_t unmapCount = 0;
++
+ 	for (uint32_t i = 0; i < fLeftCount;) {
+ 		struct gpu_left * left = &fLeft[i];
+ 
+@@ -694,24 +702,47 @@ HakiosGPUUserClient::reap(void)
+ 		if (left->surface == NULL && !left->client && hakios_gpu_ready() &&
+ 		    keep(left->memory, NULL, left->address, left->size, left->flags)) {
+ 			left->memory = NULL;
++			if (left->map != NULL) {
++				left->map->release();
++			}
+ 		} else if (hakios_gpu_ready()) {
+-			if (hakios_gpu_unmap(left->address, left->size)) {
+-				hakios_gpu_address_free(left->address, left->size);
+-			} else {
+-				if (left->memory != NULL) left->memory->retain(); /* (the 3D core may still reach them: the pages, and the addresses, stay its own) */
++			hakios_gpu_unmap_defer(left->address, left->size);
++			unmaps[unmapCount++] = *left;
++		} else {
++			if (left->map != NULL) {
++				left->map->release();
++			}
++			if (left->memory != NULL) {
++				left->memory->release();
++			}
++			if (left->surface != NULL) {
++				MiniIOSurfaceDrop(left->surface);
+ 			}
+-		}
+-		if (left->map != NULL) {
+-			left->map->release();
+-		}
+-		if (left->memory != NULL) {
+-			left->memory->release();
+-		}
+-		if (left->surface != NULL) {
+-			MiniIOSurfaceDrop(left->surface);
+ 		}
+ 		*left = fLeft[--fLeftCount];
+ 	}
++	if (unmapCount != 0) {
++		bool synced = hakios_gpu_unmap_flush();
++
++		for (uint32_t i = 0; i < unmapCount; i++) {
++			struct gpu_left * left = &unmaps[i];
++
++			if (synced) {
++				hakios_gpu_address_free(left->address, left->size);
++			} else if (left->memory != NULL) {
++				left->memory->retain(); /* (the 3D core may still reach them: the pages, and the addresses, stay its own) */
++			}
++			if (left->map != NULL) {
++				left->map->release();
++			}
++			if (left->memory != NULL) {
++				left->memory->release();
++			}
++			if (left->surface != NULL) {
++				MiniIOSurfaceDrop(left->surface);
++			}
++		}
++	}
+ }
+ 
+ /*
+@@ -837,28 +868,32 @@ HakiosGPUUserClient::newBuffer(IOMemoryDescriptor * memory, uint64_t from, uint6
+ 		}
+ 		return NULL;
+ 	}
+-	for (uint64_t offset = 0; offset < size && mapped; offset += 4096) {
+-		IOByteCount got = 0;
+-		addr64_t phys;
++	bool ro = (flags & MSM_BO_GPU_READONLY) != 0;
++	if (shift == 0 && length == 0) {
++		for (uint64_t offset = 0; offset < size && mapped;) {
++			IOByteCount got = 0;
++			addr64_t phys = memory->getPhysicalSegment(from + offset, &got, kIOMemoryMapperNone);
++			uint64_t chunk = MIN((uint64_t) got & ~4095ull, size - offset);
+ 
+-		/*
+-		 * `shift`: memory that does not start on a page of the GPU's (a program's own, which a
+-		 * surface was made around): GPU page n holds the physical page that byte n * 4096 - shift
+-		 * of the memory is in, so the memory's first byte is at the buffer's `shift`. No byte past
+-		 * `length` is asked for: the last page is the one the last byte is in.
+-		 */
+-		if (shift != 0 || length != 0) {
++			if (phys == 0 || chunk == 0) {
++				mapped = phys != 0 && hakios_gpu_map(b->address + offset, phys & ~(addr64_t) 4095, ro);
++				offset += 4096;
++			} else {
++				mapped = hakios_gpu_map_range(b->address + offset, phys, chunk, ro);
++				offset += chunk;
++			}
++		}
++	} else {
++		for (uint64_t offset = 0; offset < size && mapped; offset += 4096) {
++			IOByteCount got = 0;
+ 			uint64_t at = offset > shift ? offset - shift : 0;
+ 
+ 			if (length != 0 && at >= length) {
+ 				at = length - 1;
+ 			}
+-			phys = memory->getPhysicalSegment(from + at, &got, kIOMemoryMapperNone) & ~(addr64_t) 4095;
+-		} else {
+-			phys = memory->getPhysicalSegment(from + offset, &got, kIOMemoryMapperNone);
++			addr64_t phys = memory->getPhysicalSegment(from + at, &got, kIOMemoryMapperNone) & ~(addr64_t) 4095;
++			mapped = phys != 0 && hakios_gpu_map(b->address + offset, phys, ro);
+ 		}
+-
+-		mapped = phys != 0 && hakios_gpu_map(b->address + offset, phys, flags & MSM_BO_GPU_READONLY);
+ 	}
+ 	hakios_gpu_mapped();
+ 	if (!mapped) {
+@@ -1662,10 +1697,17 @@ HakiosGPUUserClient::submit(struct msm_gem_submit * request)
+ 		absolutetime_to_nanoseconds(gGPUStat.taking, &taking);
+ 		hakios_gpu_worked(&worked, &timed, by);
+ 		uint64_t making;
++		uint32_t mhz = 0, busyPct = 0;
++		uint64_t irqs = 0;
++		static uint64_t lastIrqs;
+ 
+ 		absolutetime_to_nanoseconds(gGPUStat.making, &making);
+-		IOLog("HakiosGPU: buffers: %u made in %llu us each, %u kept ones given again (%llu MB kept)\n", gGPUStat.made,
+-		    gGPUStat.made ? making / NSEC_PER_USEC / gGPUStat.made : 0, gGPUStat.given_again, fKeptBytes >> 20);
++		hakios_gpu_stats(&mhz, &irqs, &busyPct);
++		uint64_t deltaIrqs = irqs - lastIrqs;
++		lastIrqs = irqs;
++		IOLog("HakiosGPU: buffers: %u made in %llu us each, %u kept ones given again (%llu MB kept); GPU @ %u MHz (irqs %llu, busy %u%%)\n",
++		    gGPUStat.made, gGPUStat.made ? making / NSEC_PER_USEC / gGPUStat.made : 0, gGPUStat.given_again, fKeptBytes >> 20,
++		    mhz, deltaIrqs, busyPct);
+ 		IOLog("HakiosGPU: %u submissions in %llu ms: %u command buffers and %u buffers named, %llu KB out of the cache "
+ 		    "in %llu us a submission; the GPU worked %llu us on each of %u (%u under 0.1 ms, %u under 0.25, %u under 0.5, "
+ 		    "%u under 1, %u under 2, %u under 4, %u longer; %llu ms in all); %u waits of %llu us, %u over before they "
