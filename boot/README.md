@@ -1,3 +1,10 @@
+# Compiled boot files (latest build, 2026-12-31 17:45 UTC, kernel mach.ufs-root-22bf25d9cb6d: eSIM secondary-GW provisioning confirmed by counters)
+
+- `boot_b-avb.img` = `boot_b-22bf25d9-esim.img` (100663296 B, sha256 b5e9ff95088d0614f80aafc9f6b0533a2a9c57a4a7ec74538dbcfad12f82ad10) — daily cmdline (487 chars, physical SIM primary). Flashed and booted; MegaFon LTE registered, 0 modem crashes.
+- `mpss.c`: the `cell:` status line (every 10 s, survives log loss) now carries `probe late %d, card answers %d, prov2 %d, prov2 sent %d` (hakios_cell_nas_summary; counters card_answers/prov2_sent). Boot log: **`probe late 1, card answers 3, prov2 1, prov2 sent 1`** → the nas-thread late probe fires, the UIM Get Card Status answers arrive and the eUICC USIM secondary-GW provisioning (Change Provisioning Session 0x38, session type 2, logical slot 2) is sent on this boot. Also: the nas-thread debug tell every 10 s (`mpss: nas-thread: cellular_registered … sim_probe_late … uim … nas2 …`), and the block is triggered on `cellular_registered || (nas.state.registered && nas.state.has_signal)`.
+- Arena answer about the "missing tells" (`patches-arena-2026-12-31/arena_nasthread_full.txt`): debug tell throttled to 10 s vs 2 s loop iterations; lines lost to the kernel log ring; step_nas's registered branch does fire (nas_thread starts ~21 s into the 90 s window).
+- Same userland as the 0960882d build (md1 with the two-subscription `cellular.m` shim).
+
 # Compiled boot files (latest build, 2026-12-31 13:15 UTC, kernel mach.ufs-root-545dab5c4faf: eSIM as the second line, NEON YUV, IPA ring 256)
 
 - `boot_b-avb.img` = `boot_b-545dab5c-esim.img` (100663296 B, sha256 0960882d5c58be03258597b931294d0550a12341c14c501c2aed3bda3bf288bf) — daily cmdline (487 chars, physical SIM is the primary line). Flashed and booted; physical MegaFon LTE registered, 0 modem crashes.

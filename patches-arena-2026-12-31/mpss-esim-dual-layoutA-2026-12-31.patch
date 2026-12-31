@@ -1,19 +1,41 @@
-@@ -7460,8 +7457,10 @@
+@@ -6484,15 +6481,17 @@
+  * registration that changed in between was lost with the middle (owner: no bars, "No SIM", no data after Wi-Fi off).
+  */
+ void hakios_cell_nas_summary(char *out, size_t size);
++static volatile bool sim_provisioned2, eid_asked, rt_asked, sim_probe_late;      /* defined below, declared here for the cell: line */
++static volatile int card_answers, prov2_sent;
+ void
+ hakios_cell_nas_summary(char *out, size_t size)
+ {
+ 	snprintf(out, size, "NAS %s%s, %s %d dBm, %d bars, network \"%s\", %u changes, asked %u answered %u, data session %s; 5G on this "
+-	    "cell %u, kept from it %u (255: not told); SIM %s%s",
++	    "cell %u, kept from it %u (255: not told); SIM %s%s; probe late %d, card answers %d, prov2 %d, prov2 sent %d",
+ 	    nas_opened ? "" : "(closed) ", nas.connected ? (cellular_registered ? "registered" : "NOT REGISTERED") : "NOT THERE",
+ 	    radio_name((uint8_t)cellular_radio), cellular_dbm, cellular_bars, cellular_operator, nas_changes, nas_polls, nas.answers,
+ 	    wds_registered ? "allowed" : "not allowed", hakios_nas_nr_available, hakios_nas_nr_restricted, sim_absent ? "out" : "in",
+-	    modem_dead ? "; THE MODEM CRASHED" : "");
++	    modem_dead ? "; THE MODEM CRASHED" : "", sim_probe_late, card_answers, sim_provisioned2, prov2_sent);
+ }
+ 
+ /* A datagram for our DMS port: the answer to our one question. From the link's thread. */
+@@ -7460,8 +7459,13 @@
  #define UIM_SWITCH_SLOT         0x0046
  #define UIM_CHANGE_PROVISIONING_SESSION 0x0038
  #define UIM_GET_SLOT_STATUS     0x0047  /* (2026-12-15) the ICCID and the EID, for Settings' About */
 +#define UIM_SEND_APDU           0x003B  /* (2026-12-31, arena.ai) Send APDU: how the eUICC's EID is read (00 CA 00 5A 00) */
++#define UIM_READ_TRANSPARENT    0x0020  /* (12-31) Read Transparent: the fallback for the EID (EF_EID 0x005A on the eUICC) */
++#define UIM_GET_SUPPORTED_MESSAGES 0x001E       /* (12-31) is Send APDU (0x003B) supported by this modem firmware at all */
  static volatile uint32_t sim_slot_ready;        /* the physical slot whose card is READY, found by uim_receive(); 0: none yet */
  static volatile bool sim_slot_switched, sim_provisioned, sim_register_again;
-+static volatile bool sim_provisioned2, eid_asked;      /* (12-31, arena.ai) dual SIM layout A: the eUICC (logical slot 2) as the secondary GW session; the EID asked by Send APDU */
++static volatile bool sim_provisioned2, eid_asked, rt_asked, sim_probe_late;
++static volatile int card_answers, prov2_sent;     /* (12-31) counters for the cell: line: card status answers seen, secondary GW provisioning sent */    /* (12-31, arena.ai) dual SIM layout A: the eUICC (logical slot 2) as the secondary GW session; the EID asked by Send APDU, and the Read Transparent probes */
  #define NAS_INITIATE_NETWORK_REGISTER 0x0022
  #define NAS_GET_SYSTEM_SELECTION_PREFERENCE 0x0034
  #define NAS_GET_SYSTEM_INFO     0x004d
-@@ -7524,13 +7523,45 @@
-  * slot's (32 bits: 0 inactive, 1 active), the logical slot, the ICCID (a length, then BCD); TLV 0x12 per slot: the EID (a length,
+@@ -7525,12 +7529,44 @@
   * then BCD), for an eUICC. The ICCID of the active slot with a card, the first EID. Only whether they are known is logged.
   */
-+static void
+ static void
 +uim_hex(const char *what, const uint8_t *b, size_t n)
 +{
 +	char line[280];
@@ -26,7 +48,7 @@
 +	tell("mpss: uim: %s (%zu bytes): %s\n", what, n, line);
 +}
 +
- static void
++static void
  uim_slot_status(const uint8_t *m, size_t length)
  {
  	uint16_t size = 0;
@@ -56,17 +78,17 @@
  	if ((v = qmi_tlv(m, length, 0x10, &size)) != NULL && size >= 1) {
  		unsigned at = 1;
  
-@@ -7541,6 +7572,9 @@
- 
+@@ -7542,6 +7578,9 @@
  			if (at + 10 + n > size) {
  				break;
-+			}
+ 			}
 +			if (raw_dumps <= 3) {
 +				tell("mpss: uim: slot status %u: card %u, state %u, logical slot %u, ICCID %u bytes\n", slot + 1, card, state, v[at + 8], n);
- 			}
++			}
  			if (card == 2 && state == 1 && n > 0 && cellular_iccid[0] == 0) {
  				bcd_digits(v + at + 10, n, cellular_iccid, sizeof(cellular_iccid));
-@@ -7552,12 +7586,19 @@
+ 				tell("mpss: uim: the SIM's ICCID is %s (physical slot %u)\n", cellular_iccid[0] ? "known" : "NOT READABLE", slot + 1);
+@@ -7552,12 +7591,19 @@
  	if ((v = qmi_tlv(m, length, 0x12, &size)) != NULL && size >= 1) {
  		unsigned at = 1;
  
@@ -86,15 +108,18 @@
  			if (n > 0 && cellular_eid[0] == 0) {
  				bcd_digits(v + at + 1, n, cellular_eid, sizeof(cellular_eid));
  				tell("mpss: uim: the eSIM's EID is %s (physical slot %u)\n", cellular_eid[0] ? "known" : "NOT READABLE", slot + 1);
-@@ -7570,7 +7611,54 @@
+@@ -7567,10 +7613,122 @@
  	}
- }
- 
+ 	if (cellular_eid[0] == 0 && without_eid++ < 6) {
+ 		tell("mpss: uim: slot status answered: %s EID\n", qmi_tlv(m, length, 0x12, &size) != NULL ? "no readable" : "no");
++	}
++}
++
 +/*
 + * (2026-12-31, arena.ai) The answer to UIM Send APDU (0x003B): TLV 0x10 is the APDU response (a 16-bit length, then the bytes);
 + * GET DATA 00 CA 00 5A 00 gives 5A 10 <16-byte EID> 90 00. The EID's BCD digits go to cellular_eid (kern.hakios.cellular_ident A).
 + */
- static void
++static void
 +uim_apdu_response(const uint8_t *m, size_t length)
 +{
 +	uint16_t size = 0;
@@ -105,12 +130,13 @@
 +
 +	if (r == NULL || size < 2) {
 +		const uint8_t *res = qmi_tlv(m, length, 0x02, &rsize);
++		const char *which = m[1] == 0x3f ? "Send APDU (big-endian length prefix variant)" : "Send APDU";
 +
 +		if (res != NULL && rsize >= 4) {
-+			tell("mpss: uim: the Send APDU is refused: result %u, error %u (no APDU response TLV)\n",
++			tell("mpss: uim: the %s is refused: result %u, error %u (no APDU response TLV)\n", which,
 +			    (unsigned)(res[0] | res[1] << 8), (unsigned)(res[2] | res[3] << 8));
 +		} else {
-+			tell("mpss: uim: the Send APDU answer has no APDU response TLV\n");
++			tell("mpss: uim: the %s answer has no APDU response TLV\n", which);
 +		}
 +		return;
 +	}
@@ -118,7 +144,7 @@
 +	e = r + 2;
 +	if (n + 2 > size) {
 +		n = size > 2 ? size - 2 : 0;
-+	}
+ 	}
 +	uim_hex("APDU response", e, n < 40 ? n : 40);
 +	if (n >= 2 && e[n - 2] == 0x90 && e[n - 1] == 0x00) {
 +		n -= 2;         /* the status word */
@@ -135,13 +161,77 @@
 +	} else if (n > 0) {
 +		tell("mpss: uim: an APDU response of %u bytes (the EID is already known)\n", n);
 +	}
+ }
+ 
++/*
++ * (2026-12-31) UIM Get Supported Messages (0x001E): TLV 0x10 is a list, a 16-bit length and then a bitmap, one bit per message id.
++ * Tells whether this modem firmware knows Send APDU (0x003B) and Read Transparent (0x0020).
++ */
+ static void
++uim_supported(const uint8_t *m, size_t length)
++{
++	uint16_t size = 0;
++	const uint8_t *r = qmi_tlv(m, length, 0x10, &size);
++	unsigned have;
++	const uint8_t *b;
++
++	if (r == NULL || size < 2) {
++		tell("mpss: uim: Get Supported Messages: no list TLV\n");
++		return;
++	}
++	have = (unsigned)(r[0] | r[1] << 8);
++	b = r + 2;
++	if (have + 2 > size) {
++		have = size > 2 ? size - 2 : 0;
++	}
++	tell("mpss: uim: supported messages: %u bytes; 0x003B Send APDU %s, 0x0020 Read Transparent %s\n", have,
++	    (have > 0x3b / 8 && (b[0x3b / 8] >> (0x3b % 8) & 1)) ? "YES" : "no",
++	    (have > 0x20 / 8 && (b[0x20 / 8] >> (0x20 % 8) & 1)) ? "YES" : "no");
++}
++
++/* (2026-12-31) the answer to UIM Read Transparent (0x0020): TLV 0x11 is the read result (a 16-bit length, then the bytes) */
++static void
++uim_rt_response(const uint8_t *m, size_t length)
++{
++	uint16_t size = 0, rsize = 0;
++	const uint8_t *res = qmi_tlv(m, length, 0x02, &rsize);
++	const uint8_t *r = qmi_tlv(m, length, 0x11, &size);
++	const char *which = m[1] == 0x3c ? "EF_ICCID 0x2FE2 on card slot 2" : m[1] == 0x3d ? "EF 0x005A on card slot 2" :
++	    m[1] == 0x3e ? "EF 0x005A on the secondary GW session" :
++	    m[1] == 0x40 ? "EF_ICCID 0x2FE2 on the secondary GW session" : "EF_ICCID 0x2FE2 on the primary GW session (type 0)";
++	unsigned n;
++	const uint8_t *e;
++
++	if (res != NULL && rsize >= 4 && (res[0] | res[1] << 8) != 0) {
++		tell("mpss: uim: Read Transparent %s refused: result %u, error %u\n", which, (unsigned)(res[0] | res[1] << 8),
++		    (unsigned)(res[2] | res[3] << 8));
++		return;
++	}
++	if (r == NULL || size < 2) {
++		tell("mpss: uim: Read Transparent %s: no read result TLV\n", which);
++		return;
++	}
++	n = (unsigned)(r[0] | r[1] << 8);
++	e = r + 2;
++	if (n + 2 > size) {
++		n = size > 2 ? size - 2 : 0;
++	}
++	uim_hex("Read result", e, n < 40 ? n : 40);
++	if (m[1] == 0x3d || m[1] == 0x3e) {
++		if (n > 0 && cellular_eid[0] == 0) {
++			bcd_digits(e, n, cellular_eid, sizeof(cellular_eid));
++			tell("mpss: uim: the eSIM's EID (Read Transparent, %s) is %s (%u bytes)\n", which, cellular_eid[0] ? "known" : "NOT READABLE", n);
++		}
++	} else {
++		tell("mpss: uim: Read Transparent %s read %u bytes\n", which, n);
++	}
 +}
 +
 +static void
  uim_receive(__unused void *context, __unused uint32_t node, __unused uint32_t port, const void *data, size_t length)
  {
  	const uint8_t *m = data;
-@@ -7584,6 +7672,10 @@
+@@ -7584,6 +7742,18 @@
  		uim_slot_status(m, length);     /* (not dumped: it holds the ICCID and the EID) */
  		return;
  	}
@@ -149,10 +239,28 @@
 +		uim_apdu_response(m, length);
 +		return;
 +	}
++	if ((m[3] | m[4] << 8) == UIM_GET_SUPPORTED_MESSAGES && m[1] == 0x3b) {
++		uim_supported(m, length);
++		return;
++	}
++	if ((m[3] | m[4] << 8) == UIM_READ_TRANSPARENT) {
++		uim_rt_response(m, length);
++		return;
++	}
  	probe_dump("uim", m, length);
  	if ((m[3] | m[4] << 8) == UIM_SWITCH_SLOT) {
  		tell("mpss: uim: the modem answers the slot switch\n");
-@@ -7606,9 +7698,12 @@
+@@ -7594,6 +7764,9 @@
+ 		sim_register_again = true;
+ 		return;
+ 	}
++	if ((m[3] | m[4] << 8) == UIM_GET_CARD_STATUS) {
++		card_answers++;
++	}
+ 	if ((m[3] | m[4] << 8) != UIM_GET_CARD_STATUS || (v = qmi_tlv(m, length, 0x10, &size)) == NULL || size < 9) {
+ 		return;
+ 	}
+@@ -7606,9 +7779,12 @@
  		static const char *const app_states[] = { "unknown", "detected", "PIN1 WANTED", "PUK1 wanted", "personalization", "PIN1 blocked",
  			"illegal", "READY" };
  		unsigned at = 8, slots = v[8], first_card = ~0u, primary_gw = (unsigned)(v[0] | v[1] << 8);
@@ -166,7 +274,7 @@
  		at = 9;
  		for (unsigned slot = 0; slot < slots && at + 6 <= size; slot++) {
  			unsigned card = v[at], apps = v[at + 5];
-@@ -7627,15 +7722,19 @@
+@@ -7627,15 +7803,19 @@
  				tell("mpss: uim:   application %u: type %u, state %u (%s), PIN1 state %u (0 unknown, 1 enabled not verified, 2 enabled verified, "
  				    "3 disabled, 4 blocked, 5 permanently blocked), retries %u\n", a, type, state, state < 8 ? app_states[state] : "?",
  				    pin + 1 < size ? v[pin + 1] : 0, pin + 2 < size ? v[pin + 2] : 0);
@@ -188,7 +296,7 @@
  				at += 7 + aid + 7;
  			}
  		}
-@@ -7670,7 +7769,41 @@
+@@ -7670,7 +7850,111 @@
  			    ready_aid[0]);
  			qrtr_send(uim_port, uim_node, uim_port_number, pr, n);
  		}
@@ -214,6 +322,7 @@
 +			n += ready_aid2[0];
 +			pr[5] = (uint8_t)(n - 7); pr[6] = (uint8_t)((n - 7) >> 8);
 +			sim_provisioned2 = true;
++			prov2_sent++;
 +			tell("mpss: uim: THE USIM OF LOGICAL SLOT 2 (the eSIM) IS MADE THE SECONDARY GW APPLICATION (AID of %u bytes)\n", ready_aid2[0]);
 +			qrtr_send(uim_port, uim_node, uim_port_number, pr, n);
 +		}
@@ -227,11 +336,80 @@
 +			tell("mpss: uim: asking the eUICC (logical slot 2) for its EID: Send APDU 00 CA 00 5A 00\n");
 +			qrtr_send(uim_port, uim_node, uim_port_number, q, sizeof(q));
 +		}
++		if (want == 0 && ready_aid2[0] != 0 && !rt_asked && uim_port != NULL) {
++			/* (2026-12-31) Send APDU answered MalformedMessage: probe Get Supported Messages and the Read Transparent fallback:
++			 * EF_ICCID 0x2FE2 (a known file: does Read Transparent work at all) and EF 0x005A (the EID), on card slot 2
++			 * (QmiUimSessionType 7, empty AID) and on the secondary GW session (type 2 + the eUICC USIM AID) */
++			static const uint8_t sup[7] = { 0, 0x3b, 0, UIM_GET_SUPPORTED_MESSAGES & 0xff, UIM_GET_SUPPORTED_MESSAGES >> 8, 0, 0 };
++			uint8_t rt_iccid[28] = { 0, 0x3c, 0, UIM_READ_TRANSPARENT & 0xff, UIM_READ_TRANSPARENT >> 8, 21, 0,
++					1, 2, 0, 7, 0,                  /* session: card slot 2 (QmiUimSessionType 7), empty AID */
++					2, 3, 0, 0xE2, 0x2F, 0,         /* file 0x2FE2 (EF_ICCID), empty path */
++					3, 4, 0, 0, 0, 0x10, 0,         /* offset 0, length 16 */
++					0x11, 1, 0 };                   /* no encryption */
++			uint8_t rt_eid[28] = { 0, 0x3d, 0, UIM_READ_TRANSPARENT & 0xff, UIM_READ_TRANSPARENT >> 8, 21, 0,
++					1, 2, 0, 7, 0,
++					2, 3, 0, 0x5A, 0x00, 0,         /* file 0x005A (EF_EID) */
++					3, 4, 0, 0, 0, 0x10, 0,
++					0x11, 1, 0 };
++			uint8_t rt_aid[7 + 37 + 6 + 7 + 3];
++			unsigned rn = 0;
++
++			rt_asked = true;
++			tell("mpss: uim: probing the eUICC: Get Supported Messages, Read Transparent EF_ICCID 0x2FE2 and EF_EID 0x005A on card slot 2 and on the secondary GW session\n");
++			qrtr_send(uim_port, uim_node, uim_port_number, sup, sizeof(sup));
++			qrtr_send(uim_port, uim_node, uim_port_number, rt_iccid, sizeof(rt_iccid));
++			qrtr_send(uim_port, uim_node, uim_port_number, rt_eid, sizeof(rt_eid));
++			rt_aid[rn++] = 0; rt_aid[rn++] = 0x3e; rt_aid[rn++] = 0;
++			rt_aid[rn++] = UIM_READ_TRANSPARENT & 0xff; rt_aid[rn++] = UIM_READ_TRANSPARENT >> 8;
++			rt_aid[rn++] = 0; rt_aid[rn++] = 0;     /* the length, below */
++			rt_aid[rn++] = 0x01; rt_aid[rn++] = (uint8_t)(2 + ready_aid2[0]); rt_aid[rn++] = 0;
++			rt_aid[rn++] = 2;                       /* secondary GW provisioning session (QmiUimSessionType 2) */
++			rt_aid[rn++] = ready_aid2[0];
++			memcpy(rt_aid + rn, ready_aid2 + 1, ready_aid2[0]);
++			rn += ready_aid2[0];
++			rt_aid[rn++] = 0x02; rt_aid[rn++] = 3; rt_aid[rn++] = 0; rt_aid[rn++] = 0x5A; rt_aid[rn++] = 0x00; rt_aid[rn++] = 0;
++			rt_aid[rn++] = 0x03; rt_aid[rn++] = 4; rt_aid[rn++] = 0; rt_aid[rn++] = 0; rt_aid[rn++] = 0; rt_aid[rn++] = 0x10; rt_aid[rn++] = 0;
++			rt_aid[rn++] = 0x11; rt_aid[rn++] = 1; rt_aid[rn++] = 0;
++			rt_aid[5] = (uint8_t)(rn - 7); rt_aid[6] = (uint8_t)((rn - 7) >> 8);
++			qrtr_send(uim_port, uim_node, uim_port_number, rt_aid, rn);
++			{
++				/* (12-31) more probes: Send APDU with a big-endian length prefix (arena's reading), and Read Transparent
++				 * EF_ICCID on the secondary GW session (type 2 + AID) and on the primary GW session (type 0, empty AID: the
++				 * qmicli way; a control that Read Transparent works at all) */
++				uint8_t q2[23] = { 0, 0x3f, 0, UIM_SEND_APDU & 0xff, UIM_SEND_APDU >> 8, 16, 0,
++						   1, 1, 2,
++						   0x10, 1, 0,
++						   2, 7, 0, 0x00, 0x05, 0x00, 0xCA, 0x00, 0x5A, 0x00 };
++				uint8_t rt_p[28] = { 0, 0x41, 0, UIM_READ_TRANSPARENT & 0xff, UIM_READ_TRANSPARENT >> 8, 21, 0,
++						   1, 2, 0, 0, 0,           /* session: primary GW (type 0), empty AID */
++						   2, 3, 0, 0xE2, 0x2F, 0,
++						   3, 4, 0, 0, 0, 0x10, 0,
++						   0x11, 1, 0 };
++				uint8_t rt_s[7 + 37 + 6 + 7 + 3];
++				unsigned sn = 0;
++
++				qrtr_send(uim_port, uim_node, uim_port_number, q2, sizeof(q2));
++				qrtr_send(uim_port, uim_node, uim_port_number, rt_p, sizeof(rt_p));
++				rt_s[sn++] = 0; rt_s[sn++] = 0x40; rt_s[sn++] = 0;
++				rt_s[sn++] = UIM_READ_TRANSPARENT & 0xff; rt_s[sn++] = UIM_READ_TRANSPARENT >> 8;
++				rt_s[sn++] = 0; rt_s[sn++] = 0;
++				rt_s[sn++] = 0x01; rt_s[sn++] = (uint8_t)(2 + ready_aid2[0]); rt_s[sn++] = 0;
++				rt_s[sn++] = 2;
++				rt_s[sn++] = ready_aid2[0];
++				memcpy(rt_s + sn, ready_aid2 + 1, ready_aid2[0]);
++				sn += ready_aid2[0];
++				rt_s[sn++] = 0x02; rt_s[sn++] = 3; rt_s[sn++] = 0; rt_s[sn++] = 0xE2; rt_s[sn++] = 0x2F; rt_s[sn++] = 0;
++				rt_s[sn++] = 0x03; rt_s[sn++] = 4; rt_s[sn++] = 0; rt_s[sn++] = 0; rt_s[sn++] = 0; rt_s[sn++] = 0x10; rt_s[sn++] = 0;
++				rt_s[sn++] = 0x11; rt_s[sn++] = 1; rt_s[sn++] = 0;
++				rt_s[5] = (uint8_t)(sn - 7); rt_s[6] = (uint8_t)((sn - 7) >> 8);
++				qrtr_send(uim_port, uim_node, uim_port_number, rt_s, sn);
++			}
++		}
 +		if ((first_card != 1 || (want > 1 && sim_slot_ready == want)) && sim_slot_ready > 1 && !sim_slot_switched && !option("modem_sim_switch_off") && uim_port != NULL) {
  			uint8_t sw[7 + 4 + 7] = { 0, 0x34, 0, UIM_SWITCH_SLOT & 0xff, UIM_SWITCH_SLOT >> 8, 11, 0,
  						  1, 1, 0, 1, 2, 4, 0, (uint8_t)sim_slot_ready, 0, 0, 0 };
  
-@@ -7904,10 +8037,10 @@
+@@ -7904,10 +8188,10 @@
  	uint8_t reg[11] = { 0, 0x33, 0, NAS_INITIATE_NETWORK_REGISTER & 0xff, NAS_INITIATE_NETWORK_REGISTER >> 8, 4, 0, 1, 1, 0, 1 };
  
  	if (uim_port != NULL && uim_port_number != 0) {
@@ -244,10 +422,16 @@
  	}
  	if (nas2_port != NULL && nas2_port_number != 0) {
  		printf("mpss: nas: about to ask for the system selection preference, and for automatic registration (node %u port %u)\n",
-@@ -10979,6 +11112,22 @@
+@@ -10979,6 +11263,28 @@
  			}
  			/* stay in the loop until the data session is up or the data deadline passes */
  			if (wds_up || option("modem_data_off") || now_us() > data_deadline) {
++				if (!probed) {
++					/* (12-31) the UIM service's lookup answer may still be on its way when the modem registers: wait for it */
++					for (unsigned ms = 0; ms < 3000 && uim_port_number == 0 && uim_port != NULL; ms += 50) {
++						sleep_ms(50);
++					}
++				}
 +				if (!probed && uim_port_number != 0 && nas2_port_number != 0) {
 +					/*
 +					 * (2026-12-31, arena.ai) The modem registered and brought its data session up before the SIM's probe
@@ -267,7 +451,48 @@
  				break;
  			}
  		}
-@@ -11365,7 +11514,7 @@
+@@ -11215,6 +11521,15 @@
+ 			continue;
+ 		}
+ 		cellular_mode_apply();
++		{
++			static uint64_t said_at;
++			if (now_us() - said_at > 10000000ull) {
++				said_at = now_us();
++				tell("mpss: nas-thread: cellular_registered %d, nas.state.registered %d, has_signal %d, nas.connected %d, nas_opened %d, sim_probe_late %d, uim %u, nas2 %u\n",
++				    cellular_registered, nas.state.registered, nas.state.has_signal, nas.connected ? 1 : 0, nas_opened ? 1 : 0, sim_probe_late,
++				    uim_port_number, nas2_port_number);
++			}
++		}
+ 		dms_ask_revision();      /* (2026-12-15) for Settings' About: the firmware revision and the IMEI */
+ 		dms_ask_imei2();         /* (2026-12-15) for Settings' About: the second IMEI */
+ 		uim_ask_slots();         /* (2026-12-15) for Settings' About: the ICCID and the EID */
+@@ -11222,6 +11537,24 @@
+ 		if (nas_opened && nas.connected) {
+ 			nas_polls += hakios_nas_client_poll(&nas) == 0;
+ 			nas_keep_registered();
++			/*
++			 * (12-31) the step-11 loop's own probe does not run on every boot (its "registered" branch is not reached):
++			 * from here, once the modem is registered, the card's status is asked, so the eUICC's USIM is provisioned as
++			 * the secondary GW session (dual-SIM layout A) and the EID probes go out.
++			 */
++			if (!sim_probe_late && (cellular_registered || (nas.state.registered && nas.state.has_signal))) {
++				sim_probe_late = true;
++				tell("mpss: uim: the nas thread: the modem is registered (cellular_registered %d, nas.state.registered %d, has_signal %d), asking the card's status (uim port %u, nas2 port %u)\n",
++				    cellular_registered, nas.state.registered, nas.state.has_signal, uim_port_number, nas2_port_number);
++				if (uim_port == NULL) {
++					sim_probe_open();
++				}
++				for (unsigned ms = 0; ms < 3000 && (uim_port_number == 0 || nas2_port_number == 0); ms += 50) {
++					sleep_ms(50);
++				}
++				sim_probe();
++				sleep_ms(1500);
++			}
+ 		}
+ 		for (unsigned ms = 0; ms < 2000 && nas_wanted && !cellular_mode_pending(); ms += 100) {
+ 			sleep_ms(100);
+@@ -11365,7 +11698,7 @@
  		if (hakios_image_file("fw", "modem.mdt", &size, NULL) != NULL) {
  			return;
  		}
