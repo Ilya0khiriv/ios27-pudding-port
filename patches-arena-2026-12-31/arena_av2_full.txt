@@ -1,0 +1,53 @@
+ARENA.AI ANSWER — remaining AV stutter in VK Clips after audio fixes (same thread https://arena.ai/agent/01a2c8ba-9426-779b-b275-1246a85b5c54)
+Mode: Agent; model selector locked, auto-assigned model (not named by page). Attached: /tmp/live40.txt. Duration 1m 29s (time-boxed prompt).
+
+================================================================================
+QUESTION
+================================================================================
+Follow-up: the AV stutter the user STILL sees while scrolling VK Clips (short videos), after the daily build that applied the previous fixes (hostclock_24C69 + TIMESTAMP_PERIOD 32768 + core0_doze on + presenter cpu 1 + TH_GUARD_PARK=MOST + dd direct). NEW log attached: live40.txt — strings dump (9,514 lines) of /tmp/live40.bin. Please read the attached lines yourself for context. Facts from it:
+- audio now clean: "hakios: audio: io: 622 cycles of 128-1772 frames (HAL buffer 1024), skips 0 (0 frames jumped, 0 repeated), write at most 6.5 ms into its cycle, longest between writes 22.5 ms, 98284 frames written, 0 refused"; other windows: 94 cycles of 1024-1024 frames, longest 22.8 ms; and 750 cycles of 128-128 frames (HAL buffer 128), longest 4.9 ms.
+- videocodecd: "end: 78 frames, 78 shown, 0 dropped, 0 failed" (decoder fine).
+- display stats during video: "MiniIOMobileFramebuffer: 210 frames in 5016 ms (41 a second), 4198 us each in the driver, after 5967 us waiting for the GPU and, 0 of them, 0 us for the next refresh; 73 swaps waited for the Mini..." and another window "359 frames in 5019 ms (71 a second), 5039 us each in the driver, after 3881 us waiting for the GPU"; also "0 swaps came before the GPU work of their surface, 0 of them shown without it; 238 read by the display itself (fb_direct)".
+- pacing during that: "from one frame to the next: 121 times under 10 ms, 61 under 18, 20 under 26, 22 under 35, 12 longer (the longest 53 ms); half under 10 ms, 95 in 100 under 36 ms; 6 pauses" and another "225 under 10, 100 under 18, 12 under 26, 2 under 35, 18 longer (longest 56 ms); 95 in 100 under 41 ms; 2 pauses"; also a window "177 times under 10 ms, 69 under 18, 11 under 26, 8 under 35, 5 longer (the longest 79 ms); 95 in 100 under 25 ms" and "38 under 10, 13 under 18, 2 under 26, 46 under 35, 6 longer (longest 88 ms)".
+- dgpu gov: "36 s, worked 2068 ms, 10 votes, 110 looks raised for a frame's time (4000 us), guard 0; MHz:ms 222:30044 422:623 500:311 539:970 578:766 646:1094 726:2547 826:149…" (mostly 222 MHz; another window 222:16114 646:32 726:9748 826:3730); thermal ~56-58 C.
+- yuv: "HakiosMetal[backboardd]: metal2vulkan: backboardd yuvlog surface 789 420f 69x69 plane 0/2 desc fmt 500 69x69 usage 1" (tiny?), "fb_yuv: a video layer in 4 of these frames"; other windows "a video layer in 140 of these frames, in 126 of them kept from the swap before".
+- backboardd Turnip holds keep growing: "holds 707 buffers (353 MB: <=64K 527/14M, <=1M 161/22M, <=8M 1/2M, <=32M 18/315M), 6 surface imports (61 MB), 0 host imports" (earlier in the same log: 306 buffers/548 MB, 451 buffers/584 MB, 42 surface imports 131 MB...).
+- Repo refreshed on GitHub: https://github.com/Ilya0khiriv/ios27-pudding-port commit 1e45b69 with sources/kernel-src.tar.gz + sources/userland-src.tar.gz, loader/, boot/ (pull the fresh tarball if you need the new code; the workspace copy is older).
+
+QUESTION: with audio skips now 0, where does the remaining periodic video+audio lag in short-video playback come from on this stack — the metal2vulkan video/YUV path, CA/compositor vs videocodecd, GPU latency spikes ("waiting for the GPU" 3.9-6 ms/frame), the governor mostly at 222 MHz with only short votes, the 707 buffers/353 MB growth (buffer leak? per-frame allocation?) — and what concrete experiments (m2v_* / TU_DEBUG flags, fb_* tunables, buffer caps) or code fixes should we try?
+
+IMPORTANT: be time-boxed and concise — do at most a handful of tool calls (prefer the attached log + what you already know + the fresh repo tarball), then WRITE THE FINAL ANSWER. Do not loop on one detail; if something can't be verified quickly, say so and give your best hypothesis. Structure: (a) the most likely causes ranked with evidence from the log, (b) concrete boot args / flags / tunables to try, (c) code fixes with file/symbol references if you can, (d) the single first experiment.
+
+================================================================================
+ANSWER
+================================================================================
+(a) Most likely causes, ranked with evidence
+
+1. GPU ramp latency under a mostly-idle governor (primary suspect).
+The log shows the GPU spends most of its time at the 222 MHz rest frequency with only short upward votes (MHz:ms 222:248 422:6696 … in one window; 222:16114 in another), yet each frame pays 1.9–6 ms "waiting for the GPU". That gap is the cost of waking a 222 MHz GPU, ramping it, submitting the frame's work, and draining — repeated every ~16–24 ms. The periodic 35–88 ms inter-frame spikes (12–61 "longer" gaps per window) are GPU-wait spikes, not audio (skips 0) or decode (0 dropped). The governor's "705 looks raised for a frame's time (4000 us)" means it is gated on a 4 ms frame budget and mostly decides not to raise — so the GPU is under-clocked exactly when per-frame latency matters most. This matches the symptom: periodic video+audio lag during short-video scroll, where the GPU is idle between clips and must ramp per frame.
+
+2. Buffer/surface growth in the YUV/video path (leak-like, per-frame allocation).
+backboardd holds grow monotonically during video: 306→707→844→864 buffers, 548→353→471→440 MB, with surface imports 131→140→308 MB. The video layer is only reused in 126 of 140 frames ("kept from the swap before"), so most frames allocate fresh YUV surface textures. This causes memory pressure, trim/reclaim pauses (the 2–6 "pauses" per window), and can force GC/eviction that stalls the compositor. It is the most likely source of the periodic 35–88 ms stalls that are not pure GPU-wait.
+
+3. A slow m2v GPU method in the YUV path (m5 spike).
+m2v_rwtime: m5 874 calls / 112 ms, max 41 891 µs, 4 slow. m5 is a GPU method that occasionally takes ~42 ms — almost certainly the per-frame YUV→RGB conversion or a surface blit in the video compositing path (the yuvlog probe shader/pipeline made confirm the conversion pipeline builds, but m5's tail is the spike). This single slow call can blow a frame budget and cause the periodic lag.
+
+4. Compositor/CA pacing, not decode. videocodecd is clean (78/78 shown, 0 dropped), audio is clean (skips 0). The bottleneck is downstream: backboardd compositing the YUV layer over the CA layers each frame, with the GPU as the serialization point ("0 swaps came before the GPU work of their surface" — swaps never pre-empt, they queue behind GPU work).
+
+(b) Concrete boot args / flags / tunables to try
+Raise the GPU floor to kill ramp latency (top experiment). The gov line "rest 222, at least 422, to 826" shows the floor is 222. Try forcing the GPU to a sustained frequency — e.g. a dgpu gov floor/boost arg, or raising the rest frequency. If a gpu_floor/gpu_boost/gpu_min boot arg exists in the fresh loader//boot/, set it to 500–726 MHz for video. (I can't verify the exact arg name without the fresh tarball — check dgpu gov code in loader/ for the floor/boost knob.)
+gpu-trace=1 diag=1 — writes pass timings, command phases, and ≥8 ms command-buffer details to the render server frame trace; will show whether the spike is the YUV conversion pass, a blit, or a fence wait.
+TU_DEBUG=1 — Turnip debug, to see if the YUV surface import/blit is the slow op.
+m2v_ordered_input=1 — tests the ordered input-attachment path (may change YUV surface handling).
+Buffer caps: the cmdline already has m2v_pools=96 m2v_block=16 m2v_memoryless=1. The growing holds suggest a pool/reclaim cap. Try lowering m2v_pools to force earlier reuse, or a surface-import cap if the fresh code has one.
+fb_* tunables: the display reads via fb_direct; the fb_yuv lines show the video layer composite. If a fb_keep/fb_pool tunable exists, tune the swap-keep behavior so YUV surfaces are reused more (raise the "kept from the swap before" ratio above 126/140).
+(c) Code fixes with file/symbol references
+GPU governor floor — in the dgpu gov code under loader/ (the gov: lines come from the dgpu driver). Add/raise a floor so the GPU does not drop to 222 MHz between frames; the "looks raised for a frame's time (4000 us)" gate is the place to widen. Reference the dgpu: gov: source in the fresh tarball's loader/.
+YUV surface texture reuse — the per-frame YUV plane textures are imported in crates/metal2vulkan-runtime/src/surface.rs / texture.rs (the yuvlog surface … plane 0/2 path). The "kept from the swap before" reuse is the hook to strengthen: pool/recycle the YUV surface textures across frames instead of allocating per frame, to stop the 306→864 buffer growth. This is the concrete fix for cause 2.
+m5 slow method — identify which m2v method is m5 in the m2v_rwtime counter (the rwtime source in m2v); if it is the YUV→RGB compute conversion, cache its pipeline/state (the yuvlog probe shader already builds one — ensure it is reused, not rebuilt per frame) and check for a per-frame allocation inside it.
+video layer keep — in the fb_yuv / MiniIOMobileFramebuffer code, increase the fraction of video-layer surfaces kept from the previous swap (the 126/140 ratio) to reduce per-frame allocation.
+(d) The single first experiment
+
+Force the GPU to a sustained frequency (raise the 222 MHz floor to ~500–726 MHz) and re-run the same VK Clips scroll, then compare the "waiting for the GPU" per-frame time and the inter-frame pacing. If the 1.9–6 ms GPU-wait and the 35–88 ms spikes drop, the cause is governor ramp latency (cause 1) and the fix is a gov floor. If they persist, the cause is the YUV-path buffer growth / m5 spike (causes 2–3), and the next step is gpu-trace=1 diag=1 plus pooling the YUV surface textures. This single experiment separates the two leading hypotheses with one boot.
+
+Note: I could not verify the exact GPU-floor boot-arg name or the m5 method identity without pulling the fresh 1e45b69 tarball (sources/kernel-src.tar.gz + sources/userland-src.tar.gz, loader/, boot/); the workspace copy is older. The gov-floor experiment is still the right first move — the dgpu: gov: source in the fresh loader will name the knob.

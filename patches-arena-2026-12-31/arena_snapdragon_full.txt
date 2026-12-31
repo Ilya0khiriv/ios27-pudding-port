@@ -1,0 +1,92 @@
+ARENA.AI ANSWER — what other Snapdragon iOS ports did for: FPS inconsistency, Settings '?' icons, Safari (same thread https://arena.ai/agent/01a2c8ba-9426-779b-b275-1246a85b5c54)
+Mode: Agent; model selector locked, auto-assigned model (not named by page). Duration 1m 40s (time-boxed prompt; no fresh tarball pulled, answer from web research on iDroid/ios-hyper/etc.).
+
+================================================================================
+QUESTION
+================================================================================
+New question — research how OTHER Snapdragon iOS ports solved the same problems. Our repo was refreshed on GitHub: https://github.com/Ilya0khiriv/ios27-pudding-port (commit 1e45b69; sources/kernel-src.tar.gz + sources/userland-src.tar.gz, loader/, boot/ — your workspace copy is older; pull the fresh tarball only if you really need it).
+
+Context: Xiaomi 17 (pudding, SM8850/Adreno 840) iOS 27.3 port, daily boot: dd direct, metal2vulkan over Turnip 85fda3b, AdrenoMetal 243d63c, HakiosMetal CA plugin. Three new user-reported problems:
+
+1) RANDOM FPS DROPS / inconsistent frame rendering — the user says frames render inconsistently: video in VK Clips is mostly fine, sometimes the old stutter returns; display pacing shows hitches: "95 in 100 under 36-41 ms", 12-18 frames longer than 35 ms, longest 53-56 ms; "waiting for the GPU" 3.9-6 ms/frame; dgpu governor mostly at 222 MHz (MHz:ms 222:30044 ... 726:2547 826:149); turnip holds 707 buffers / 353 MB growing. This is the main GPU complaint now.
+
+2) SETTINGS APP ICONS ARE QUESTION MARKS ('?') — the Settings app shows placeholder icons instead of the real ones. Context: components/settings/iconagent.m exists in our userland; iconservicesagent "is not shown the device"; MobileGestalt artwork / iPhone 12,1 identity? Is this the same '?' placeholder iOS shows when the icon cache/artwork mapping is missing?
+
+3) SAFARI handles web pages with difficulty — pages load poorly.
+
+What I want from you: SEARCH THE WEB (GitHub repos, issues, PRs, READMEs, commit messages, wikis, Telegram/Discord notes that are indexed) for how the same-family Snapdragon iOS ports solved these exact problems: liuran001/pandora-ios (Xiaomi 17 Pro / SM8850), yechenan/UniXNU-pudding and yechenan/ios27-xiaomi17-pudding, oosexgang/hakios-xnu-kernel + its forks (LuNanzhi, kemalmaulana, SiLeDeAnSha/hakios-xnu-kernel-pudding), melvincarroz/ios-hyper, mmoliver and any other you find (Adreno ports, iOS-on-Snapdragon, hackios, ios-hyper forks). For each of the three problems tell me:
+- whether the other ports hit it and what the cause was;
+- the concrete fix/patch/commit/file they used, with links;
+- and what we should try first on our port (boot args, files in our repo, patches to cherry-pick).
+
+Specific hints I'd like you to check:
+- Settings '?' icons: what icon cache / artwork / IconServices / MobileIcons / iconservicesagent / MobileGestalt thing must be fixed on these ports; is there a known patch in pandora/UniXNU/ios-hyper (e.g. icon cache generation, model ID spoof to a device whose artwork exists, iconservicesagent entitlements/"is not shown the device", library path)?
+- Safari: what WebKit / network / TLS / GPU-process / Metal device / sandbox issues others fixed (e.g. WebKit GPU process on metal2vulkan, network proxy/TLS certs, JIT entitlements, WebContent crash, "pages load poorly" slow rendering/compositing)?
+- FPS inconsistency: what the other ports do — GPU governor votes (Adreno/GMU DCVS, wake votes, gpu_speed boot args), m2v flags (m2v_ordered_input, m2v_memoryless, m2v_pools, m2v_block), thermal guard, presenter/dd direct vs fb, buffer caps — and any known "random fps drop" fix in pandora/UniXNU/AdrenoMetal/metal2vulkan.
+
+IMPORTANT: be time-boxed and concise. Do at most ~10-15 web/tool calls, then WRITE THE FINAL ANSWER — do not loop, do not chase dead ends; if you can't find something, say "not found" and give your best hypothesis. Structure the answer as three sections (1 FPS inconsistency, 2 Settings '?' icons, 3 Safari), each with: what others did (with links), what to try first on our port.
+
+================================================================================
+ANSWER
+================================================================================
+1. FPS inconsistency (random drops, GPU wait 3.9–6 ms, gov at 222 MHz, holds growing)
+
+What others hit and did:
+
+Buffer growth / vkAllocateMemory stalls — the direct match for your 707 buffers/353 MB. tiann/iDroid PR #5301 ("gpu, kernel: shared-memory GPU RPC and two-tier live surface idle cache") documents exactly this on the same chip (Xiaomi 17 / SM8850 / Adreno 840): synchronous vkAllocateMemory stalls of 97–166 ms inside u5_walk, surface re-opens 5–8× within 15 s while held alive, and cold-launch 16 MiB block stalls of 100–250 ms inside metal2vulkan-runtime. The fix: a shared-memory SPSC GPU RPC channel (one-way IPC, ~150–220 µs/call → ~30–40 µs) plus a two-tier live surface idle cache in gpu/host/gpu-host.cpp (idle hits, unheld releases with 0.000 ms writeback). Result: GPU IPC wait dropped 320–447 ms/s → 27.8–49.8 ms/s; surface re-opens 14–21 → 0; warm app launch 88 fps → 109 fps (p90 8.32 ms, ≥50 ms: 0). This is the cherry-pick to prioritize — it attacks the exact "holds growing + per-frame alloc stalls" pattern in your log.
+
+Feedback-loop / attachment-read refusals causing 9–33 FPS drops. tiann/iDroid PR #5786 ("prefer samples_beside over feedback loop in render pass objects"): on Turnip, a shader sampling a disjoint mip/slice of an active colour attachment (Control Center blur pyramid / Liquid Glass backdrop) fell into found.looped=true, forcing Turnip to disable GMEM for that pass → Control Center dropped to 9–33 FPS, 1,445 rt-attachment-loop-reads / 2,012 pass restarts. Fix: check self.samples_beside()/texture.element_beside() before the feedback-loop path when self.pass.objects.is_some() → loop-reads 1,445→0, Control Center 9–33 → 88–109 FPS. Relevant to your CA/backdrop passes — cherry-pick this too; it's in m2v render_encoder.rs.
+
+Capture-replay memory inflation causing >200 ms pool stalls. tiann/iDroid PR #5788 ("disable bufferDeviceAddressCaptureReplay on Mesa Turnip"): on KGSL, Turnip mmap'd every VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_CAPTURE_REPLAY_BIT allocation (including m2v's 64 MiB Private pool blocks) → gpu-host RssShmem 62–309 MiB, >200 ms stalls. Fix: add DriverBug::CaptureReplay for MESA_TURNIP in driver_bugs.rs → RssShmem 62–309 → 3.2–5.3 MiB. Check whether your m2v build has this driver-bug flag set for MESA_TURNIP — if not, this alone may explain part of your buffer/GPU-wait spikes.
+
+GPU clock gating / DCVS. melvincarroz/ios-hyper PR #58 and its follow-up PR #65: gpu8_cg (Adreno Gen8 hardware clock gating). PR #58 enabled it (DCVS 222..1050 MHz, 3h16m, 0 GPU drops), but PR #65 reverted it to default off (gpu8_cg=0) because the idle preempt_thread() polling reads G8_CP_RB_RPTR directly via MMIO even when the CP block is gated → intermittent SM8850 SoC hard-resets on cold boot. The lesson: clock gating + MMIO polling is fragile on Gen8; your 222 MHz rest is the safe default. SiLeDeAnSha/hakios-xnu-kernel-pudding release tunes 120 Hz DCVS and expands the BoardGPU kept-pool 48→96 slots (160→192 MB) — directly analogous to your buffer-cap question. kieled/hakios-device-infiniti (OnePlus 15, same SoC) uses a 160 MHz idle-floor DVFS + touch-triggered GPU boost + 2-ring preemption and reports "120 Hz smooth SpringBoard."
+
+What to try first on our port:
+
+Cherry-pick iDroid PR #5788 (CaptureReplay driver bug for MESA_TURNIP) — smallest, most targeted, kills the 64 MiB pool mmap inflation. Check crates/metal2vulkan-runtime/src/driver_bugs.rs in your m2v tree.
+Cherry-pick iDroid PR #5786 (samples_beside before feedback loop) in render_encoder.rs — fixes CA/backdrop FPS drops.
+Port iDroid PR #5301's surface idle cache into your gpu-host / Turnip host side — this is the big one for the 707-buffer growth. Start with the two-tier idle cache (idle hits + unheld releases) before the full shm-RPC.
+GPU governor: keep gpu8_cg=0 (don't enable clock gating — PR #65's hard-reset risk). For the 222 MHz rest + short votes, the iDroid/hakios pattern is idle-floor DVFS + touch/frame-triggered boost, not a raised sustained floor. Consider raising the floor modestly (e.g. a gpu_floor/scmi-style boost on frame submit) rather than the cap — but verify against the hard-reset risk. Your gpu8_speed=11 (826 MHz cap) is fine; the problem is the rest frequency and ramp latency, not the cap.
+Buffer caps: your m2v_pools=96 m2v_block=16 already matches SiLeDeAnSha's kept-pool expansion. The growth is likely not the pool size but the surface re-opens (PR #5301) — so the cache fix (3) matters more than raising m2v_pools.
+2. Settings app icons are '?'
+
+What others hit and did:
+
+The '?' is the generic placeholder iOS draws when IconServices produces no bitmap. The canonical cause on these ports is iconservicesagent failing to build/populate the icon store, not a missing asset catalog. The store lives at /Library/Caches/com.apple.iconservices.store (plus /private/var/folders/.../com.apple.iconservices and com.apple.dock.iconcache). tiann/iDroid issue #10 is the exact match: on Adreno 840 / iOS 27.2.1, every icon (home screen + Settings row) is a blank grey square, iconservicesagent faults 5–7× per boot at IconServices +0x6824 — IconServices is hashing an uninitialised key/table base. Root cause (fixed in iDroid v0.2, commit dd12a29): iconservicesagent's store file is filled by a vm_copy into the file's MAP_SHARED view, but the kernel's copy remapped the destination as a private snapshot, so the file stayed zeroes and the store read garbage offsets. Fix: a destination in a shared mapping now takes the bytes (ikernel vm_copy / copy_file_range shared-mapping fix).
+
+Recovery / cache corruption. tiann/iDroid PR #4126 ("rebuild persistent iOS icon cache on request in diagnostics"): once iOS caches a placeholder or a shared/wrong bitmap ID, restarts keep the bad mapping. Recovery = move the icon cache + registry aside before launchd, and run one boot with --gpu-not iconservicesagent (keep GPU display on, only exclude iconservicesagent from GPU rendering), then rebuild. Notes 121 "flatten failures" and bitmap IDs shared across 7–45 bundle IDs → placeholders.
+
+The "is not shown the device" / account+version gate. Crowd-Volt/frostline PR #191 ("fix(settings): show the icons in the first picture") is the closest to your "iconservicesagent is not shown the device" hint: iconservicesagent deletes its cache folder at start unless two things are right — the folder belongs to an account named _iconservices, and the build noted in it matches the system's version file. On these ports neither exists, so every start redraws icons (or fails). The fix supplies those two answers only to iconservicesagent via job_identity.c (its own account name + the runtime version file when it opens exactly that path). Result: 0/20 → 20/20 starts with icons in the first picture; full-screen time 23 s → 10.4 s.
+
+MobileGestalt / model identity. The iPhone12,1 identity in your log (seen in the live33/live40 context) is the standard spoof. The '?' itself is not caused by a wrong model ID per se — it's caused by iconservicesagent not producing the store. But a model whose artwork/icon assets exist in the firmware avoids missing-asset placeholders; if Settings specifically shows '?', verify the Settings bundle's AppIcon/icon files exist and that iconservicesagent can flatten them (the iDroid "flatten failures" are the symptom).
+
+What to try first on our port:
+
+Check whether iconservicesagent is crashing or producing an empty store. Grep the boot log for iconservicesagent faults/signals and for com.apple.iconservices.store. If it's crashing like iDroid #10, the fix is the kernel vm_copy shared-mapping fix (iDroid dd12a29) — port it to your kernel's vm_copy/copy_file_range path. This is the highest-probability root cause for '?' icons on Adreno.
+Rebuild the cache: move /Library/Caches/com.apple.iconservices.store (and the com.apple.iconservices/com.apple.dock.iconcache folders) aside, boot once with iconservicesagent off the GPU (your equivalent of --gpu-not iconservicesagent), let it rebuild, then boot normally. If your tweak/loader supports a per-process GPU exclude, use it; otherwise a CPU-render boot for one cycle.
+Supply the _iconservices account + version-file gate from frostline PR #191 via your job_identity.c / launchd job identity — this is what stops iconservicesagent from wiping its own cache every boot. Inspect your usrc/userland/components/settings/iconagent.m and the iconservicesagent launchd job's identity to see whether the account name and version file are set.
+Verify the Settings bundle icon assets exist and that flatten succeeds (look for "flatten" errors in the log). If flatten fails for Settings specifically, it's a missing/incompatible icon asset, not IconServices.
+3. Safari pages load poorly
+
+What others hit and did:
+
+WebKit.GPU pipeline refusals → black/blank pages. This is the dominant Safari problem on Adreno. tiann/iDroid PR #128 ("Fix Safari WebKit.GPU rendering on Adreno") is the comprehensive fix and directly matches "pages load poorly." Four stacked causes:
+
+Multi-attachment BGR10_XR (554) blending rejected for DualSourceBlending — CA::CG renders opaque wide-color web tiles into 3-attachment passes [BGR10_XR, RGBA16Float, R32Float], exceeding maxFragmentDualSrcAttachments = 1. Fix (in gpu/patches/metal2vulkan.patch): when BGR10_XR can't use dual-source blending, encode source alpha into the attachment's .a output (ExtendedUnormColor::first_alpha) and translate source-alpha dest blend factors to SRC_ALPHA/ONE_MINUS_SRC_ALPHA.
+RGB10A8_2P_XR10 (550) alpha-plane framebuffer fetch rejected without VK_EXT_attachment_feedback_loop_layout — extend the own-inputs VkRenderPass2 (subpassLoad) path so second planes within IN_PLACE_COLORS are bound as Set 3 input attachments in GENERAL layout, read via subpassLoad, skipping the bare no-inputs variant when Draws::needs_own_inputs. Also fix LoadAction::DontCare on ExtendedRangeUnorm attachments to clear to the bias-encoded 0.0 (code 384) not raw 0.0 (code 0 = -0.7529).
+Unaligned WebKit IOSurface strides — IOSurfaceRootUserClient selector 13 (limits) returned zero alignment masks (1-byte alignment), so IOSurfaceAlignProperty produced non-16-byte-aligned strides (4668/4680); RgfxIOSurface::placeInPlace() rejected them and fell back to unshared private copies → blank tiles. Fix (kernel/iosurface.cpp): return {63, 63} (64-byte alignment masks for plane offsets and bytes-per-row).
+MACH_PORT_DEAD mishandled — port_type(MACH_PORT_DEAD) returned KERN_INVALID_NAME, causing deterministic com.apple.WebKit.GPU traps in WTF::MachSendRight::adopt during loads/navigation. Fix (kernel/ipc.cpp): match XNU for !MACH_PORT_VALID(name) in port_deallocate/port_get_refs/port_mod_refs/port_type.
+Result: Safari renders cleanly, zero WebKit.GPU crashes, zero pipeline refusals, all IOSurfaces placed in-place.
+
+The specific refusal logs. tiann/iDroid issue #113 (Adreno 830, iOS 27.2.1): pages load over network (DNS/fetch work, tab titles load) but viewport + tab previews are black; com.apple.WebKit.GPU aborts with Metal failed to build render pipeline … refused the feature DualSourceBlending (MaxFragmentDualSrcAttachments required 3, available 1) and FramebufferFetch (AttachmentFeedbackLoopLayout). RanPray/Androi issue #20 (Adreno 750, iOS 18.7.2): same FramebufferFetch refusal → WebKit.GPU crashes on Google Search. These are m2v translator feature refusals, exactly the class from your earlier Dynamic-Island work.
+
+WebKit GPU-process watchdog / command-buffer pacing. khromov/caramel-2 PR #9: iOS 27.3 Safari's 3 s command-buffer watchdog starts on commit, so queued GPU work counts against it → GPU process crash. Relevant if your Safari "loads poorly" includes GPU-process restarts rather than pure black pages.
+
+What to try first on our port:
+
+Grep your boot log for WebKit.GPU pipeline refusals — look for newRenderPipelineStateWithDescriptor … refused / DualSourceBlending / FramebufferFetch / rt-refused-translation near com.apple.WebKit.GPU. If present, cherry-pick iDroid PR #128 (all four fixes: the m2v BGR10_XR dual-source-blend fallback, the RGB10A8_2P_XR10 own-inputs subpassLoad path + DontCare clear, the kernel/iosurface.cpp selector-13 alignment {63,63}, and the kernel/ipc.cpp MACH_PORT_DEAD fix). These are in your m2v gpu/patches/metal2vulkan.patch and kernel iosurface.cpp/ipc.cpp — same files you already patch.
+Check IOSurface stride alignment first (kernel iosurface.cpp, selector 13) — it's the smallest kernel change and a common cause of blank Safari tiles even when pipelines build. If strides are non-64-aligned, that alone explains "pages load poorly."
+Check for WebKit.GPU crashes / restarts in the log. If you see them, the MACH_PORT_DEAD fix (ipc.cpp) is the priority; if you see only black tiles with no crash, the IOSurface alignment + the two m2v pipeline refusals are the priority.
+Networking/TLS is likely fine (iDroid #113 confirms DNS/fetch work on these ports) — so don't chase proxy/cert issues first. The problem is GPU rendering of the loaded page, not loading itself.
+
+Note on verification: I did not pull the fresh 1e45b69 tarball — the fixes above are identified from the upstream iDroid/ios-hyper/frostline sources and are applicable to your m2v gpu/patches/ and kernel iosurface.cpp/ipc.cpp/vm_copy paths. To apply them precisely, diff your current metal2vulkan-2d78-*.patch, iosurface.cpp, ipc.cpp, and vm_copy against the fresh tarball to locate the exact line numbers before cherry-picking.
