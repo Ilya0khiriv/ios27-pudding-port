@@ -1,0 +1,68 @@
+ARENA.AI ANSWER — ordered port list from the best-documented base (kieled/hakios-device-infiniti + SiLeDeAnSha pudding + yechenan UniXNU-pudding), same thread https://arena.ai/agent/01a2c8ba-9426-779b-b275-1246a85b5c54
+Mode: Agent; model selector locked, auto-assigned model (not named by page). No file attached. Duration 5m 45s (12 tool calls).
+
+================================================================================
+QUESTION
+================================================================================
+New instruction from the user: use the BEST DOCUMENTED BASE of the Snapdragon GPU ports for any further GPU work. Take kieled/hakios-device-infiniti (OnePlus 15, SM8850) as the PRIMARY reference base — its stack doc is the most detailed: 160 MHz idle-floor DVFS + touch-triggered boost + 2-ring preemption, Turnip A840 + metal2vulkan WAIT_ANY busy-spin fix, HakiosMetal + Mesa freedreno, 120 Hz DPU 13 dual-pipe hardware scanout. Plus SiLeDeAnSha/hakios-xnu-kernel-pudding (same Xiaomi 17 pudding: async GPU completion IRQ GIC SPI 332 + sleep/wakeup, batched SMMU, kept-pool 96, 120 Hz DCVS) and yechenan/UniXNU-pudding (DPU v13 zero-copy scanout + fence sync) as the pudding-specific references.
+
+Our tree: https://github.com/Ilya0khiriv/ios27-pudding-port — sources refreshed in commit 1e45b69 (kernel 0ee5f9a8, m2v pin 2d78d33a, Turnip Mesa 85fda3b; gpu/ has the patches, loader/ and boot/ have the boot args).
+
+Ask: going by that best-documented base, give a CONCRETE ORDERED PORT LIST for our tree — which commits/files from kieled/hakios-device-infiniti, SiLeDeAnSha/hakios-xnu-kernel-pudding and yechenan/UniXNU-pudding to take (with file names and commit hashes) for:
+(a) random fps drops / frame-time inconsistency;
+(b) YUV-layer frames falling back to the dd-composed path ("dd: not direct") — Safari heavy scroll lag, presenter waits GPU-compose then latch, m5 YUV->RGB 42.8 ms tail;
+(c) CA corner-coverage / fill pipeline refusal — Dynamic Island fill drawn square on metal2vulkan;
+(d) buffer growth (backboardd 707 buffers / 353 MB growing, surface imports).
+AND: what of our EXISTING boot args / tunables should change per that base — gpu8_speed=11, gpu8_preempt=0, m2v_memoryless=1, tu_gen8=127, gpu8_wake_mhz / gpu8_look_ms / gpu8_frame_us, gpu8_gov, tu_debug=sysmem, plus whatever the base uses (e.g. kieled's idle-floor/boost args, preemption ring settings, SiLeDeAnSha's DCVS/IRQ args).
+
+One more data point: the tiann/iDroid PR #3244 patch (complete.rs hunk) does NOT apply to metal2vulkan 2d78d33a — git apply says: error: patch failed: crates/metal2vulkan-runtime/src/complete.rs:1377. Does an equivalent completion-thread SYNC_FD/sleep fix exist for 2d78d33a (e.g. in kieled's or SiLeDeAnSha's m2v patches, or upstream metal2vulkan), or what would our complete.rs equivalent be — can you sketch it from what you know of 2d78's complete.rs?
+
+IMPORTANT: be time-boxed and concise — at most ~15-25 web/tool calls (prefer fetching the kieled/hakios-device-infiniti stack doc + SiLeDeAnSha/hakios-xnu-kernel-pudding + yechenan/UniXNU-pudding), then WRITE THE FINAL ANSWER; do not loop; if a detail can't be verified, say so. Structure: 1) ordered port list (a-d) with commits/files; 2) boot-arg/tunable changes table-free list; 3) the complete.rs / PR #3244 question; 4) the first 3 things to do.
+
+================================================================================
+ANSWER
+================================================================================
+1) Ordered port list (by the best-documented base)
+
+Sources: kieled/hakios-device-infiniti + kieled/hakios-xnu-kernel-infiniti (port/infiniti-sm8850 branch); SiLeDeAnSha/hakios-xnu-kernel-pudding tag v2026.12.17-pudding-12gb-adreno-irq; yechenan/UniXNU-pudding (main, milestones 640cf11d/de36a16e/ebd231e6).
+
+(a) Random FPS drops / frame-time inconsistency
+SiLeDeAnSha commit 09a61980 — "Adreno 840v2 Phase 1 Async GPU Path" (release v2026.12.17-pudding-12gb-adreno-irq). This is the single highest-value kernel port: GIC SPI 332 (kgsl_3d0_irq) completion interrupt + sleep/wakeup wait path (hakios_gpu_wait / hakios_gen8_wait), batched SMMU range mapping (hakios_gpu_map_range), deferred TLB flush (hakios_gpu_unmap_defer / hakios_gpu_unmap_flush), BoardGPU kept-pool 48→96 slots (160→192 MB), 120 Hz DCVS tuning. Verified on-device: 4,181 submissions/5 s, 97 FPS, 0 µs GPU wait, 0 SMMU faults. Files: the GPU IRQ/wait path lives in the Adreno board driver (drivers/board/adreno*, function names above are from the release notes — confirm exact file via kernel/export.sh or the tree, since the release notes name functions, not paths); the kept-pool is in drivers/iokit/Kernel/BoardGPU.cpp. This directly replaces your completion busy-wait ("waiting for the GPU" 3.9–6 ms/frame).
+kieled's WAIT_ANY busy-spin fix — ALREADY IN OUR TREE. Our gpu/turnip/mesa-85fda3b-popsicle.patch already carries the ios-hyper src/freedreno/vulkan/tu_darwin_any.h (new file, ~252 lines): a pthread condvar + a dedicated tu-fence thread that sleeps in the kernel on the oldest fence (DW_ANY_SLICE_NS slice, DW_ANY_TICK_NS 10 ms self-look, DW_ANY_SHORT_NS 0.5 ms), replacing Mesa's emulated-timeline "look at each in turn without a pause" loop (the header documents 32–44 % of backboardd samples previously stuck in those calls). Do not port anything for this — just verify tu_wait_any is NOT set to 0 in your cmdline (darwin_wait_any_on() defaults to on; TU_DARWIN_WAIT_ANY=0 or boot-arg tu_wait_any=0 would revert to the polling loop).
+kieled's DVFS shape — bsd/dev/board/adreno.c (gpu-gen8) + gpu { }/adreno { } in board.dts: 18-level Bin 1 OPP table, 160..1200 MHz, default-speed = <1> = 160 MHz idle floor, touch-triggered GPU boost, 2-ring GPU preemption, clean Gen8 slumber teardown. Port the governor shape (low idle floor + touch/frame boost), not the table values — see §2.
+(b) YUV-layer "dd: not direct" / Safari scroll lag
+yechenan scripts/pudding_dpu.c — DPU v13.0 zero-copy scanout + GPU→DPU fence sync, milestones de36a16e (3,851 swaps/0 CPU copies/120 FPS) and ebd231e6 (flicker-free; pandora_gpu_wait(pandora_gpu_issued()) waited on 6,680/6,900 frames, gmax=11.6 ms, gto=0). You already have dd direct scanout — port the fence-sync-before-flip pattern into your MiniIOMobileFramebuffer.cpp/dd driver's direct path so the presenter never serializes behind YUV-layer GPU composition; the m5 YUV→RGB 42.8 ms tail is then overlapped, not waited on.
+iDroid PR #128 — IOSurface selector-13 {63,63} (kernel/iosurface.cpp) — from prior research; your WebKit.GPU holds 148 imports/341 MB, so misaligned WebKit strides are still feeding the compose path. Highest userland value.
+Scion-Project/scion-kernel PR #849/#166 — SweetFramebuffer bounded DPP retry with backoff (SFDPP_STABLE_FRAMES 300, SFDPP_MAX_ERR_RETRIES 8, backoff 120→3840 frames): prevents a permanent fallback after 17 transient multi-layer frames — port the bounded-retry/backoff idea into your dd driver so 115 "not direct" frames don't lock in a slow mode.
+(c) CA corner-coverage / Dynamic Island square
+None of the three bases has a direct fix for this — kieled's Documentation/metal-glass.md only documents the methodology (pixel-compare CA's own Liquid Glass/CASDF pipelines via glasscase). The applicable fixes remain from prior research: iDroid PR #12 (shadow-image fallback for the RGB10A8_2P_XR10 alpha-plane FramebufferFetch refusal — the same refusal class kills CA's coverage-shader container) and iDroid PR #5786 (prefer samples_beside over feedback loop) + PR #2836 (defer secondary passes). Keep sb_island.m's masksToBounds=NO workaround as the guard while the m2v lowering fix lands.
+(d) Buffer growth (707 buffers / 353 MB, surface re-imports)
+SiLeDeAnSha 09a61980 kept-pool 48→96 (160→192 MB) — verify your BoardGPU pool matches m2v_pools=96.
+iDroid PR #5788 — DriverBug::CaptureReplay for MESA_TURNIP (RssShmem 62–309→3.2–5.3 MiB, kills >200 ms pool stalls) — check driver_bugs.rs in your m2v tree.
+iDroid PR #5301 — two-tier live surface idle cache (surface re-opens 14–21→0, backboardd GPU IPC wait 320–447→27.8–49.8 ms/s).
+yechenan scripts/pudding_gpu.c — 1024 MiB pool / 4096 extents as the pool-sizing reference.
+2) Boot-arg / tunable changes per the base
+gpu8_speed=11 (826 MHz): keep. kieled's model is not a high sustained floor — it's a 160 MHz idle floor + touch-triggered boost (default-speed = <1>). Your INSIGHTS already confirm 12 (902 MHz) fails GPU start and 11 is the sweet spot. Change the governor shape, not this number.
+gpu8_preempt: keep 1; try 2. INSIGHTS confirms 0 regresses wallpaper scroll. kieled runs 2-ring preemption — if your dgpu driver accepts preempt=2, test it; otherwise keep 1.
+gpu8_gov: re-shape to idle-floor + boost. ios-hyper's proven config is "rest 222, at least 422, to 1050"; kieled's is 160 MHz idle floor with touch/frame-triggered boost. Set your rest/idle vote to the lowest OPP in your table (your logs show ~222; check whether a lower OPP exists — kieled's table bottoms at 160) and let touches/frames vote up. Your current "gov mostly 222 with short votes" is close; the missing piece is the touch-triggered boost hook from bsd/dev/board/adreno.c.
+gpu8_wake_mhz / gpu8_look_ms: align wake with touch. kieled boosts on touch; if your governor supports a touch/frame wake hook, shorten gpu8_look_ms around touch events rather than polling on a timer.
+gpu8_frame_us: leave at default (8333). INSIGHTS: made no difference.
+tu_gen8=127: keep. The tu_gen8=255/383 + gpu8_ifpc=1 pvtmem variants are not recommended by any of the three bases.
+m2v_memoryless=1: keep (required for the memoryless-clear path).
+tu_debug=sysmem: keep as-is (diagnostic only); drop it for the final perf run.
+th_gtrip=850 (85 °C) → raise to ~880 (88 °C). SiLeDeAnSha raised SCMI thermal steps to 72/80/88 °C; your scroll log showed the guard at 91.5 °C clipping GPU clocks mid-scroll. This is the one concrete thermal change the bases support.
+fb_hz=120, fb_double=0: keep (matches kieled's fb_scan/fb_double timing and yechenan's 120 Hz).
+Add nothing with gpu8_cg-style clock gating — ios-hyper PR #65 proved Gen8 hardware clock gating hard-resets the SM8850; stay at default off.
+3) The PR #3244 / complete.rs question
+
+PR #3244 does not apply to 2d78d33a — and you likely don't need an m2v-side equivalent, because the underlying problem is already fixed in your Turnip layer.
+
+Verified against your pinned complete.rs (steelbrain/metal2vulkan @ 2d78d33a, 1,428 lines): it has no per-submission SYNC_FD machinery — no state.syncs map, no sync_wait — so the PR's hunk (complete.rs:1400, using state.syncs.iter().find(...)) has nothing to attach to. PR #3244 targets a newer m2v where each submission carries its own sync fd.
+Your tree already has the equivalent fix, one layer down: gpu/turnip/mesa-85fda3b-popsicle.patch → new file src/freedreno/vulkan/tu_darwin_any.h (ios-hyper's WAIT_ANY fix, same class as kieled's). It converts the completion thread's vkWaitSemaphores(WAIT_ANY, u64::MAX) on the progress/event/wake timelines from Mesa's userspace poll loop into a condvar sleep + a tu-fence thread that blocks in the kernel on the oldest fence (fence_wait(fence, DW_ANY_SLICE_NS)), with bounded self-looks (10 ms / 0.5 ms). The m2v complete.rs wait at lines ~1293–1317 (semaphores = [progress?, watched events…, wake], WAIT_ANY) is served by this path whenever darwin_wait_any_on() is true (patch line 2651) — which is the default.
+If you still wanted a pure-m2v sketch (not recommended): in complete.rs::run, at the let target = (state.flight.front())... block (~line 1293), change the wait-set construction so done.progress is included even when state.flight is empty but state.watched is non-empty (i.e., replace the current "events-only" set with progress+events+wake, waiting on progress for the next submission's value — events are signaled with the submission's own progress value per line ~545, so the wake always coincides). But this only helps if the driver's timeline wait blocks; with tu_darwin_any it already does, so the m2v change would be a no-op. Action: verify tu_wait_any=0 is NOT in your cmdline; if the completion thread still spins, profile before touching complete.rs.
+4) First 3 things to do
+Confirm the WAIT_ANY fix is active and port SiLeDeAnSha 09a61980 (async GIC SPI 332 IRQ + hakios_gpu_wait sleep/wakeup + kept-pool 96 + batched SMMU) into your kernel GPU driver — this is the (a) fix and removes the "waiting for the GPU" frame-time cost at the source.
+Port the yechenan DPU fence-sync pattern (ebd231e6, scripts/pudding_dpu.c) into your dd direct-scanout path, and apply iDroid PR #128 (kernel/iosurface.cpp selector-13 {63,63}) — together they attack the (b) compose+latch serialization and the WebKit tile/surface pressure feeding it.
+Apply iDroid PR #5788 (CaptureReplay off for MESA_TURNIP) and PR #5301 (surface idle cache) for (d) buffer growth, then raise th_gtrip to 880 and re-shape gpu8_gov to idle-floor + touch boost. Leave (c) on the sb_island.m workaround until you port iDroid PR #12's shadow-fallback.
+
+Caveats: SiLeDeAnSha's release notes name functions (hakios_gpu_wait, hakios_gpu_map_range, etc.) but not exact file paths — confirm in-tree before patching; kieled's m2v patch files weren't listed in the fetched docs (the WAIT_ANY fix class is already covered by your ios-hyper-derived tu_darwin_any.h); yechenan's pandora_gpu_wait naming reflects their UniXNU GoPFramebuffer lineage — map it onto your dd driver's existing direct-scanout code.
