@@ -7889,13 +7889,21 @@ static bool map_run(unsigned mode)
 		tell("mpss: map: inspect cards=%u pair=%u capabilities unqueried\n", (unsigned)cards, pair);
 		return cards && pair != 0;
 	}
-	if (!map_call(0x1e, NULL, 0)) return false;
-	const uint8_t *v = qmi_tlv(map_reply, map_size, 0x10, &n);
-	if (!v || n < 15 || 2u + v[0] + 256u*v[1] != n) return false;
-	tell("mpss: map: supported 62=%u 63=%u 38=%u\n", (v[14]>>2)&1, (v[14]>>3)&1, v[9]&1);
-	map_caps = v[14] & 12;
-	if (!(v[14]&8)) return false;
-	unsigned caps = v[14], sessions = v[9];
+	unsigned caps = 12, sessions = 1;
+	if (mode < 2) {
+		if (!map_call(0x1e, NULL, 0)) return false;
+		const uint8_t *v = qmi_tlv(map_reply, map_size, 0x10, &n);
+		if (!v || n < 15 || 2u + v[0] + 256u*v[1] != n) return false;
+		tell("mpss: map: supported 62=%u 63=%u 38=%u\n", (v[14]>>2)&1, (v[14]>>3)&1, v[9]&1);
+		map_caps = v[14] & 12;
+		if (!(v[14]&8)) return false;
+		caps = v[14]; sessions = v[9];
+	} else {
+		/* dual21: this modem rejects UIM 0x001e (result 1, error 0x47);
+		 * modes 2..4 skip the capability query and rely on 0063 + 002f. */
+		tell("mpss: map: mode %u skips 001e (capabilities unqueried)\n", mode);
+		map_caps = caps;
+	}
 	unsigned initial = map_read();
 	if (!initial || !map_cards(c)) return false;
 	if (mode == 4) return initial == 21 && c[0].apps == 3 && c[1].apps == 2 &&
