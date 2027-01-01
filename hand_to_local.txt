@@ -1,0 +1,17 @@
+Dual19 (7ce4e4c) — YOTA eSIM primary, MegaFon physical SIM secondary
+
+Use patches-arena-2026-12-31/dual19/. The driver adds UIM mapping and readback
+(0x0062/0x0063). The Settings shim reads registration for both lines.
+All 13 simulations passed. Phone validation is pending.
+
+1. Keep the working boot image. Copy mpss-dual19.c as drivers/board/mpss.c
+   in both the kernel source and staged inputs. Rebuild with cellular-dualui7.m.
+2. Remove modem_sim_slot=2 and modem_sim_probe_off. First boot with
+   modem_map=1 modem_data_off=1 ims=0 for read-only inspection.
+3. Proceed only if logs show supported 62=1 63=1 38=1, L1=P1 L2=P2,
+   apps 2/3 and both USIM0 states 7. Then boot with
+   modem_map=2 modem_data_off=1 ims=0. Mapping may persist into Android.
+4. Verify mapStep 5, pair 21, GW 0000/0100 and fresh NAS registrations
+   for YOTA on default and MegaFon on bound NAS2. Test data separately.
+5. Save both logs and redact identifiers before sharing. On timeout, inspect
+   with mode 1 before another write. See README.txt for recovery.
