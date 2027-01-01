@@ -1,0 +1,1156 @@
+Deep analysis — Xiaomi 17 eSIM primary + physical SIM secondary
+
+I recommend a third approach: Qualcomm UIM Switch Slot Extended (0x0062).
+
+This is the most important finding. Qualcomm defines a separate command specifically for mapping multiple logical slots to physical slots in one request. It also provides a corresponding readback command, 0x0063.
+
+That gives us a way to request the complete reversed mapping without sacrificing the second SIM or relying on cross-slot GW provisioning.
+
+I fetched the repository, checked out e64db4b36a4117e9911c957c922a68128dada86b, and verified that the two attached source files match the repository versions.
+
+Deliverables
+
+Download the complete dual19 package
+
+Individual files:
+
+dual19.patch — kernel unified diff
+mpss-dual19.c — complete patched driver
+neutral-label.patch — Settings shim unified diff
+cellular-dualui7.m — complete patched shim
+map-test.c — standalone simulation tests
+README — build and testing instructions
+
+Both patches apply cleanly to the requested commit. The extracted mapping implementation passed 13 simulated scenarios with AddressSanitizer and UndefinedBehaviorSanitizer enabled.
+
+The complete XNU driver and Objective-C shim have not been compiled or tested on the phone. Qualcomm's protocol definitions are confirmed, but support for the extended command on this particular SM8850 firmware remains to be established.
+
+1. What actually happened in live54
+
+Your concern about dual18 is justified. There is also an additional ordering problem in the driver.
+
+Evidence from the attached log
+
+I checked the actual ordering in live54.txt.
+
+Lines 3240–3247 — before switching
+
+Add to chat
+SLOT 1: THE CARD IS PRESENT (1), ... 2 applications
+SLOT 2: THE CARD IS PRESENT (1), ... 3 applications
+LOGICAL SLOT 1 IS POINTED AT PHYSICAL SLOT 2
+
+Lines 3266–3268 — physical slot status
+
+Add to chat
+slot status 1: card 2, state 1, logical slot 1
+slot status 2: card 2, state 1, logical slot 2
+
+Lines 3318–3319 — actual switch response
+
+Add to chat
+answer 0x46, transaction 52, 14 bytes: result 0, error 0
+the modem answers the slot switch
+
+This ordering matters. The physical-slot status above arrived before the modem acknowledged the switch. It cannot establish the resulting mapping.
+
+Lines 6572–6578 — first post-switch card status
+
+Add to chat
+SLOT 1: THE CARD IS PRESENT (1), ... 3 applications
+application 0: type 2, state 1 (detected)
+SLOT 2: THE CARD IS ABSENT (0), ... 0 applications
+
+THE USIM OF SLOT 1 IS MADE THE PRIMARY GW APPLICATION
+answer 0x38, transaction 55, 14 bytes: result 0, error 0
+
+Lines 7514–7518 — subsequent card status
+
+Add to chat
+SLOT 1: THE CARD IS PRESENT (1), ... 3 applications
+application 0: type 2, state 7 (READY)
+SLOT 2: THE CARD IS ABSENT (0), ... 0 applications
+
+The final NAS summary shows YOTA registered.
+
+Additional evidence in the raw bytes
+
+There is another interesting change in the 0x002F response.
+
+Before switching:
+
+hex
+1d 03 00 02 01 02
+
+After switching:
+
+hex
+1d 03 00 02 02 00
+
+The change from [1,2] to [2,0] is consistent with the physical mapping hypothesis. I have not independently established the definition of this newer optional TLV on your firmware, so I would retain it as supporting evidence only.
+
+The decoded card status already establishes that logical slot 2 became unusable.
+
+Conclusion
+
+The effective state exposed to your driver after 0x0046 appears to be:
+
+Add to chat
+Logical 1 → Physical 2 → YOTA
+Logical 2 → unavailable
+
+Primary GW   → 0x0000
+Secondary GW → 0xffff
+
+There is no evidence of an automatic reciprocal swap.
+
+A missing logical card does not necessarily mean the physical card disappeared electrically. It can remain installed while becoming inaccessible through the current logical mapping.
+
+2. Why dual18 is likely to fail
+
+I found three independent problems in mpss-dual18-2026-12-31.c.
+
+Problem A — secondary provisioning can run before the switch
+
+At approximately line 7911:
+
+C
+if (primary_gw != 0xffff &&
+    ready_aid2[0] != 0 &&
+    !sim_provisioned2 &&
+    uim_port != NULL) {
+
+The actual switch is further down, around line 8002.
+
+That means the first card-status response can produce this sequence:
+
+Add to chat
+Initial layout:
+    Primary GW = 0000
+    Logical 2 = YOTA, READY
+
+dual18:
+    Activate secondary GW on logical 2, YOTA
+    sim_provisioned2 = true
+
+Then:
+    Switch logical 1 → physical 2
+
+Both QMI transactions may be in flight during the same mapping transition.
+
+Even if the modem eventually exposes MegaFon on logical slot 2, the driver might already believe that it attempted secondary provisioning.
+
+Problem B — the provisioning flag can survive a mapping change
+
+The branch sets:
+
+C
+sim_provisioned2 = true;
+prov2_sent++;
+
+before establishing the final mapping and successful secondary GW readback.
+
+sim_probe_close() resets several flags, but does not reset sim_provisioned2.
+
+Therefore an attempt associated with the previous mapping can suppress the attempt needed for the new mapping.
+
+Problem C — the primary AID collection can select the wrong card
+
+Around line 7863:
+
+C
+(slot == 0 || (want != 0 && slot + 1 == want))
+
+With want == 2, both logical slots qualify while they are present. The second qualifying application can overwrite ready_aid.
+
+The subsequent primary activation still uses logical slot 1.
+
+That creates the possibility of sending:
+
+Add to chat
+Logical slot 1 + AID obtained from logical slot 2
+
+during an intermediate state.
+
+A USIM AID is an application identifier, and similar or identical AIDs can occur on different cards. Its value alone is not reliable proof of subscription identity.
+
+I would skip flashing unmodified dual18 for this experiment. Its results would be difficult to interpret even if both subscriptions eventually register.
+
+3. Qualcomm's complete mapping command
+
+I checked the Qualcomm UIM service header and generated QMI encoder definitions.
+
+Primary sources:
+
+Qualcomm user_identity_module_v01.h
+Qualcomm user_identity_module_v01.c
+libqmi UIM service definitions
+
+The Qualcomm definitions distinguish three operations.
+
+0x0046 — Switch Slot
+C
+uim_switch_slot_req_msg_v01
+
+Contains:
+
+C
+uim_slot_enum_v01 logical_slot;
+uim_physical_slot_enum_v01 physical_slot;
+
+It describes one logical-to-physical binding.
+
+The interface makes no guarantee that another logical slot displaced by the operation receives the old physical slot.
+
+0x0062 — Switch Slot Extended
+C
+#define QMI_UIM_SWITCH_SLOT_EXT_REQ_V01 0x0062
+
+Qualcomm describes this as:
+
+Maps the logical slots to the physical slots.
+
+The request structure contains:
+
+C
+uint32_t logical_slot_len;
+
+uim_physical_slot_enum_v01
+    logical_slot[QMI_UIM_EXTENDED_CARDS_MAX_V01];
+
+The array position identifies the logical slot. The array value identifies its physical slot.
+
+The encoder confirms:
+
+TLV type 0x01.
+Variable-length array.
+One-byte array count on the wire.
+Four-byte physical-slot enumeration per entry.
+0x0063 — Get Physical Slot Mapping
+C
+#define QMI_UIM_GET_PHYSICAL_SLOT_MAPPING_REQ_V01 0x0063
+
+The response contains optional TLV 0x10, using the corresponding physical-slot array format.
+
+This is exactly the readback needed to determine whether the request succeeded functionally.
+
+4. Recommended sequence and exact packets
+Step 1 — query supported UIM messages
+
+Send UIM 0x001E.
+
+Example transaction 0x7101:
+
+hex
+00 01 71 1e 00 00 00
+
+Decode response TLV 0x10.
+
+The first two bytes are the bitmap length, followed by the supported-message bitmap.
+
+Check:
+
+C
+bool have_0038 = bitmap[7]  & 0x01;
+bool have_0062 = bitmap[12] & 0x04;
+bool have_0063 = bitmap[12] & 0x08;
+
+Expected diagnostic:
+
+Add to chat
+mpss: map: supported 62=1 63=1 38=1
+
+The existing uim_supported() only reports selected APDU and Read Transparent commands. The new implementation checks these mapping commands explicitly.
+
+Do this before issuing any mapping write.
+
+Step 2 — read the initial mapping
+
+Send UIM 0x0063.
+
+hex
+00 02 71 63 00 00 00
+
+Expected successful response:
+
+hex
+02 02 71 63 00 13 00
+02 04 00 00 00 00 00
+10 09 00 02 01 00 00 00 02 00 00 00
+
+The mapping TLV decodes as:
+
+Add to chat
+10          TLV type
+09 00       length 9
+02          two logical slots
+01 00 00 00 logical 1 → physical 1
+02 00 00 00 logical 2 → physical 2
+
+Expected:
+
+Add to chat
+mpss: map: L1=P1 L2=P2
+
+If the modem already reports [2,1], skip the mapping write.
+
+Step 3 — read card status before switching
+
+UIM 0x002F:
+
+hex
+00 03 71 2f 00 00 00
+
+Expected initial state on your phone:
+
+Add to chat
+L1 card 1 apps 2 USIM0 state 7
+L2 card 1 apps 3 USIM0 state 7
+GW 0000/ffff
+
+An already provisioned 0000/0100 is also possible.
+
+The patch checks both cards and the known application-count fingerprint before permitting the swap.
+
+Step 4 — request both mappings simultaneously
+
+Send UIM 0x0062.
+
+Complete QRTR QMI payload:
+
+hex
+00 04 71 62 00 0c 00
+01 09 00
+02
+02 00 00 00
+01 00 00 00
+
+As a C array:
+
+C
+uint8_t swap[] = {
+    0x00, 0x04, 0x71,
+    0x62, 0x00,
+    0x0c, 0x00,
+
+    0x01, 0x09, 0x00,
+    0x02,
+
+    0x02, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00
+};
+
+Meaning:
+
+Add to chat
+Logical slot 1 → physical slot 2, YOTA
+Logical slot 2 → physical slot 1, MegaFon
+
+Expected successful response:
+
+hex
+02 04 71 62 00 07 00
+02 04 00 00 00 00 00
+
+The response establishes command acceptance. We still need the mapping readback.
+
+Step 5 — verify the new mapping
+
+Send 0x0063 again.
+
+Expected mapping TLV:
+
+hex
+10 09 00 02 02 00 00 00 01 00 00 00
+
+Expected:
+
+Add to chat
+mpss: map: L1=P2 L2=P1
+
+Then request 0x002F again.
+
+The expected card fingerprint has reversed:
+
+Add to chat
+L1 card 1 apps 3 USIM0 state 1 or 7
+L2 card 1 apps 2 USIM0 state 1 or 7
+
+Possible transitional GW readback:
+
+Add to chat
+GW ffff/ffff
+
+The modem may also retain or automatically reconstruct provisioning. The driver needs to accept correct existing sessions and avoid activating them again.
+
+The supplied patch polls the mapping and card status, checking the result after each change.
+
+Step 6 — activate the primary GW session
+
+Only if primary GW is 0xffff and the reversed mapping has been verified.
+
+For a 12-byte USIM AID:
+
+hex
+00 TT TT 38 00 16 00
+01 02 00 00 01
+10 0e 00 01 0c
+AA AA AA AA AA AA AA AA AA AA AA AA
+
+Where:
+
+Add to chat
+TT TT  = transaction ID, little-endian
+
+01     = session-change TLV
+02 00  = length
+00     = primary GW
+01     = activate
+
+10     = application-information TLV
+0e 00  = length 14
+01     = logical slot 1
+0c     = AID length 12
+AA...  = freshly read logical-slot-1 USIM AID
+
+Generic lengths:
+
+C
+application_tlv_length = 2 + aid_length;
+qmi_payload_length = 10 + aid_length;
+datagram_length = 17 + aid_length;
+
+Expected result:
+
+Add to chat
+result 0 error 0
+
+Expected card-status readback:
+
+Add to chat
+Primary GW   = 0x0000
+Secondary GW = 0xffff
+
+The primary USIM should eventually reach state 7.
+
+Your live54 already proves that this modem can initialize the eSIM from state 1 through this primary activation sequence.
+
+Step 7 — activate secondary GW
+
+After confirming the primary mapping and primary application readiness, activate the physical SIM now visible on logical slot 2.
+
+For a 12-byte AID:
+
+hex
+00 TT TT 38 00 16 00
+01 02 00 02 01
+10 0e 00 02 0c
+BB BB BB BB BB BB BB BB BB BB BB BB
+
+Meaning:
+
+Add to chat
+Session type = 2, secondary GW
+Activate     = 1
+Logical slot = 2
+AID          = freshly read physical USIM AID
+
+Use the actual AID length returned by the modem.
+
+Expected final readback:
+
+Add to chat
+Primary GW   = 0x0000
+Secondary GW = 0x0100
+
+Logical 1 = YOTA, USIM READY
+Logical 2 = MegaFon, USIM READY
+Important distinction
+
+The final GW indices are identical to the existing working dual-SIM configuration.
+
+The underlying physical mapping has changed.
+
+Add to chat
+Existing working configuration
+
+ GW primary   → logical 1 → physical 1 → MegaFon
+ GW secondary → logical 2 → physical 2 → YOTA
+
+
+Requested configuration
+
+ GW primary   → logical 1 → physical 2 → YOTA
+ GW secondary → logical 2 → physical 1 → MegaFon
+
+This preserves the logical subscription arrangement that is already known to work with your NAS implementation.
+
+5. Alternative approach — swapping GW roles without changing slots
+
+This remains a worthwhile fallback.
+
+The 0x0038 interface encodes session type and slot independently. Consequently, the following request is valid at the protocol-encoding level.
+
+Primary GW on logical slot 2
+hex
+01 02 00 00 01
+10 0e 00 02 0c
+[12-byte YOTA USIM AID]
+Secondary GW on logical slot 1
+hex
+01 02 00 02 01
+10 0e 00 01 0c
+[12-byte MegaFon USIM AID]
+
+If accepted and implemented by the modem as requested, the result would be:
+
+Add to chat
+Logical mapping = [1,2]
+
+Primary GW   = 0x0100
+Secondary GW = 0x0000
+
+The distinction between wire-format validity and modem acceptance is important here. I found no evidence in your captures proving that this firmware supports cross-slot provisioning for these GW sessions.
+
+The modem may enforce stack-to-logical-slot associations internally.
+
+Should the old sessions be deactivated first?
+
+For a controlled cross-slot experiment, I would begin from a freshly booted layout A with the ordinary secondary provisioning branch inhibited.
+
+If initial readback is:
+
+Add to chat
+Primary GW   = 0000
+Secondary GW = ffff
+
+then only the existing primary session needs to be released before moving its role.
+
+Primary GW deactivation:
+
+hex
+00 TT TT 38 00 05 00
+01 02 00 00 00
+
+Secondary GW deactivation, if provisioned:
+
+hex
+00 TT TT 38 00 05 00
+01 02 00 02 00
+
+The application-information TLV is optional in the Qualcomm IDL. For deactivation, I would first send only the session-change TLV.
+
+When starting with both sessions active, the experimental order would be:
+
+Deactivate secondary GW.
+Read back 0000/ffff.
+Deactivate primary GW.
+Read back ffff/ffff.
+Activate primary GW on logical slot 2.
+Read back 0100/ffff.
+Activate secondary GW on logical slot 1.
+Read back 0100/0000.
+Recheck NAS on both clients.
+
+This temporarily removes cellular service and may encounter automatic reprovisioning by the modem. Stop if a readback diverges from the expected state.
+
+I rank this below extended slot mapping because it introduces two additional uncertainties: whether the modem permits cross-slot GW sessions and whether NAS will associate them as desired.
+
+The attached patch deliberately implements the extended-mapping approach only. Combining both experiments automatically would make a failed phone log much harder to diagnose.
+
+6. Android and Qualcomm DSDS semantics
+
+Android's RadioConfig interface exposes the complete logical-to-physical mapping through setSimSlotsMapping.
+
+The array represents the physical slot and, on newer multi-enabled-profile implementations, the port associated with each logical slot.
+
+Conceptually:
+
+Add to chat
+Default:
+    logical modem 0 → physical slot 0
+    logical modem 1 → physical slot 1
+
+Reversed:
+    logical modem 0 → physical slot 1
+    logical modem 1 → physical slot 0
+
+Android framework indices are generally zero-based, whereas these QMI UIM physical-slot enumeration values start at one.
+
+Relevant Android source:
+
+IRadioConfig.aidl
+
+The Qualcomm extended command fits this model. I cannot establish which precise QMI command Xiaomi's proprietary Radio HAL uses without a vendor trace.
+
+Also, Android changing the preferred data SIM frequently leaves the slot mapping unchanged. It can instead change the preferred data modem and associated data sessions.
+
+Your requested goal is stronger because you specifically want YOTA on the default NAS subscription, with MegaFon on the secondary subscription.
+
+Should we issue a second 0x0046?
+
+The encoding for logical slot 2 → physical slot 1 would be:
+
+hex
+00 TT TT 46 00 0b 00
+01 01 00 02
+02 04 00 01 00 00 00
+
+This is a valid single-binding request.
+
+It is a reasonable fallback if extended mapping is unavailable and readback proves the first operation left logical slot 2 unassigned.
+
+There is no guarantee the second legacy request preserves the first mapping. That is why I prefer 0x0062.
+
+Is UIM re-registration required?
+
+For a successful ordinary mapping operation:
+
+Wait for the matching switch response.
+Read 0x0063.
+Read 0x0047 for independent physical-slot status where available.
+Read 0x002F for the logical applications and GW indices.
+Repeat the status queries as initialization settles.
+
+A new UIM client is generally unnecessary solely to retrieve these readbacks.
+
+If QRTR reports that the UIM service disappeared and returned, the client must rediscover the service and restore any indication subscriptions it depends on.
+
+7. NAS subscription handling
+
+I checked Qualcomm's NAS header and encoder as well:
+
+network_access_service_v01.h
+network_access_service_v01.c
+0x0045 Bind Subscription
+
+The Qualcomm enumeration is:
+
+Add to chat
+0 = primary subscription
+1 = secondary subscription
+2 = tertiary subscription
+
+The value identifies a NAS subscription associated with the current client/control point.
+
+It is independent of the UIM session-type enumeration.
+
+Keep the proven secondary bind packet:
+
+hex
+00 54 00 45 00 04 00
+01 01 00 01
+
+For an explicit primary bind on a separate diagnostic NAS client:
+
+hex
+00 54 00 45 00 04 00
+01 01 00 00
+
+I would leave your ordinary main NAS client unbound for the first experiment. That is the most direct test of the requested default-subscription behavior.
+
+If extended mapping succeeds, the expected result is:
+
+Add to chat
+Default NAS → YOTA
+NAS2 bound to 1 → MegaFon
+
+This is a prediction based on your two existing captures and the mapping model. It must still be verified on the phone.
+
+Binding and registration order
+
+Recommended sequence:
+
+Finish UIM mapping and provisioning.
+Confirm both GW indices.
+Confirm both USIM applications are READY.
+Bind the secondary NAS client.
+Check the bind result.
+Request serving-system information.
+Register indications.
+Read standby preferences and subscription information.
+Allow normal network registration to settle.
+
+The binding must be repeated whenever that NAS client is recreated.
+
+A surviving client may retain its subscription binding across a UIM mapping change. Re-reading its serving system remains necessary.
+
+NAS 0x0024 Get Serving System
+hex
+00 55 00 24 00 00 00
+
+Expected after successful secondary registration:
+
+Add to chat
+registration 1
+CS 1
+PS 1
+operator "MegaFon"
+RAT 8
+
+The exact network name and PLMN should be taken from the actual response. Operator names can also differ from subscription branding.
+
+One important detail from live130: an earlier registered secondary response has unavailable MCC/MNC, followed by a later response with YOTA.
+
+Therefore one serving-system response may be insufficient. The patch periodically re-queries the bound client.
+
+NAS 0x0003 Register Indications
+
+Retain the working packet:
+
+hex
+00 56 00 03 00 0c 00
+13 01 00 01
+18 01 00 01
+19 01 00 01
+
+These are the existing serving-system, system-information and signal-information requests used in your driver.
+
+NAS 0x0022 Initiate Network Register
+
+Automatic registration:
+
+hex
+00 TT TT 22 00 04 00
+01 01 00 01
+
+A secondary-directed request must go through the successfully bound secondary client.
+
+I would first observe whether automatic modem registration completes by itself. The new mapping worker does not force additional network-registration requests during the mapping transaction.
+
+NAS 0x005C dual standby preference
+
+Request:
+
+hex
+00 57 00 5c 00 00 00
+
+Qualcomm defines the active-subscriptions mask as a 64-bit bitmask:
+
+C
+PRIMARY   = 0x01;
+SECONDARY = 0x02;
+TERTIARY  = 0x04;
+
+Response TLV 0x15 is optional and contains a little-endian uint64_t.
+
+For both active subscriptions:
+
+hex
+15 08 00 03 00 00 00 00 00 00 00
+
+Interpretation:
+
+0x00 — neither subscription indicated active.
+0x01 — primary active.
+0x02 — secondary active.
+0x03 — both active.
+TLV absent — unknown.
+
+The desired mask remains 0x03 after swapping.
+
+The bitmask tracks active subscriptions. It does not encode which physical SIM occupies each subscription.
+
+Do not change standby preferences blindly. Both subscriptions already work on this hardware under layout A.
+
+NAS 0x007C Get Subscription Info
+
+Retain the existing request:
+
+hex
+00 58 00 7c 00 00 00
+
+Response TLV 0x11 is the active-subscription indication in the Qualcomm definition.
+
+Expected on the successfully bound secondary client:
+
+Add to chat
+active = 1
+NAS 0x0034 System Selection Preference
+
+Retain:
+
+hex
+00 59 00 34 00 00 00
+
+The service-domain preference is TLV 0x18, encoded as a four-byte value.
+
+I found an additional diagnostic problem in dual18:
+
+C
+} else if ((v = qmi_tlv(m, length, 0x1c, &size)) ...
+
+Qualcomm defines 0x1C here as acquisition order. Reading its first four bytes as the service domain can produce misleading diagnostics.
+
+The supplied kernel patch removes that fallback.
+
+8. Boot arguments for dual19
+
+The patch introduces a new opt-in boot argument:
+
+Add to chat
+modem_map=N
+
+Keep the known working cellular configuration, including cell=1 if that is how the existing build enables it.
+
+Remove modem_sim_slot=2.
+
+Also ensure modem_sim_probe_off is absent.
+
+First boot — inspect capabilities
+Add to chat
+modem_map=1 modem_data_off=1 ims=0
+
+This runs the mapping probe without writing a mapping or activating GW sessions through the new worker.
+
+Expected:
+
+Add to chat
+mpss: map: supported 62=1 63=1 38=1
+mpss: map: L1=P1 L2=P2
+mpss: map: L1 card 1 apps 2 USIM0 state 7
+mpss: map: L2 card 1 apps 3 USIM0 state 7
+mpss: map: GW 0000/ffff
+
+If these checks pass, proceed to the swap experiment.
+
+Second boot — perform the complete swap
+Add to chat
+modem_map=2 modem_data_off=1 ims=0
+
+This requests [2,1] and performs controlled provisioning.
+
+I intentionally require mobile data to be disabled during the mapping-write experiment. That prevents the ordinary WDS startup from establishing a data session on the old subscription while the mapping is being changed.
+
+Third boot — verify an already-persistent mapping
+Add to chat
+modem_map=4
+
+Use this only after observing that the reversed mapping and GW sessions persist.
+
+It verifies that the configuration is already correct without sending another mapping or provisioning write. Normal data settings are permitted.
+
+Mode 4 does not itself select the default data subscription or prevent WDS from starting.
+
+Restore original layout
+Add to chat
+modem_map=3 modem_data_off=1 ims=0
+
+The restoration mapping packet is:
+
+hex
+00 TT TT 62 00 0c 00
+01 09 00 02
+01 00 00 00
+02 00 00 00
+
+This requests:
+
+Add to chat
+L1 → P1
+L2 → P2
+
+The restore implementation requires both cards to be visible and satisfy its safety checks. It is not guaranteed to recover a missing-card state.
+
+Keep your current working boot image available. Modem mapping state may persist across reboots and potentially affect Android slot A as well.
+
+9. Expected successful log
+
+The new mapping worker should produce a sequence resembling this.
+
+These are predicted lines, not captured phone results.
+
+Add to chat
+mpss: map: supported 62=1 63=1 38=1
+
+mpss: map: L1=P1 L2=P2
+mpss: map: L1 card 1 apps 2 USIM0 state 7 aidLen 12
+mpss: map: L2 card 1 apps 3 USIM0 state 7 aidLen 12
+mpss: map: GW 0000/ffff
+
+mpss: map: requesting 21 (L1,L2) once
+mpss: map: txn 7104 msg 0062 send 0
+mpss: map: txn 7104 msg 0062 result 0/0
+
+mpss: map: L1=P2 L2=P1
+mpss: map: L1 card 1 apps 3 USIM0 state 1 aidLen 12
+mpss: map: L2 card 1 apps 2 USIM0 state 1 aidLen 12
+mpss: map: GW ffff/ffff
+
+mpss: map: activate session 0 L1 USIM0 aidLen 12
+mpss: map: txn 7107 msg 0038 result 0/0
+
+mpss: map: GW 0000/ffff
+mpss: map: activate session 2 L2 USIM0 aidLen 12
+mpss: map: txn 710a msg 0038 result 0/0
+
+mpss: map: L1=P2 L2=P1
+mpss: map: GW 0000/0100
+mpss: map: mode 2 verified at step 4 pair 21 GW 0000/0100
+
+Transaction IDs after the initial commands will vary with the number of status polls.
+
+Then:
+
+Add to chat
+mpss: nas sub2: binding this client to subscription 2:
+result 0, error 0
+
+mpss: nas sub2: SERVING SYSTEM:
+registration 1 (1 registered),
+CS 1, PS 1,
+operator "MegaFon",
+RAT 8 -- REGISTERED ON THE SECOND LINE
+
+The target persistent summary is:
+
+Add to chat
+cell: NAS reg 1 net "YOTA" mapStep 5 caps c pair 21
+GW 0000/0100 cards 4 prov2 sent 1 result 0/0
+nas2 bound 1 bind 0/0 reg 1 net "MegaFon"
+
+The exact card count can vary.
+
+Meaning of diagnostic fields
+caps c — UIM messages 0x62 and 0x63 advertised.
+pair 12 — original mapping.
+pair 21 — reversed mapping.
+mapStep 5 — mapping, applications and GW readbacks verified.
+mapStep 6 — read-only inspection completed.
+mapStep 91 — stopped during inspection or preconditions.
+mapStep 92 — stopped during or after mapping.
+mapStep 93 — stopped during or after primary provisioning.
+mapStep 94 — stopped during or after secondary provisioning.
+
+A successful step 5 establishes the UIM configuration. NAS registration is a separate success criterion.
+
+10. Failure modes and interpretation
+0x0062 absent from the supported bitmap
+
+Do not issue the write in the first experiment.
+
+Collect 0x0063 if supported, physical-slot status and card status. Then consider the legacy reciprocal-switch experiment.
+
+result 1, error 1
+
+QMI_ERR_MALFORMED_MSG.
+
+Verify the complete transmitted packet, especially:
+
+Add to chat
+TLV length = 9
+array count = 2
+physical-slot entries = LE32
+
+The complete datagram should be 19 bytes.
+
+result 1, error 3
+
+QMI_ERR_INTERNAL.
+
+The modem encountered an internal failure. Read back the mapping before deciding whether any state changed.
+
+result 1, error 9
+
+QMI_ERR_INVALID_HANDLE.
+
+Investigate endpoint/client lifetime and whether the modem restarted the service.
+
+result 1, error 26
+
+QMI_ERR_NO_EFFECT.
+
+Check the mapping. The requested state may already exist, or the operation may have produced no change.
+
+The current experimental implementation stops on a nonzero result and requires a separate inspection rather than treating this as success.
+
+result 1, error 48
+
+QMI_ERR_INVALID_ARG.
+
+Check the number of enabled logical slots and the accepted physical-slot enumeration values.
+
+result 1, error 82
+
+QMI_ERR_NOT_SUPPORTED.
+
+The firmware may expose a message definition without implementing this particular operation for the current hardware configuration.
+
+result 0/0, mapping remains [1,2]
+
+The command was accepted but the requested configuration did not become visible.
+
+Possible causes include delayed application, modem policy, another controller restoring the previous mapping, or a firmware-specific requirement.
+
+Do not proceed with reversed provisioning.
+
+Mapping [2,1], but logical slot 2 remains absent
+
+This is the most informative failure.
+
+It would establish that QMI reports the requested reciprocal mapping while the second logical card is still unavailable.
+
+Investigate:
+
+Physical slot status through 0x0047.
+Whether the physical SIM is still present.
+Logical modem activation.
+Card initialization and hot-swap indications.
+Whether a modem service restart occurred.
+HyperOS RadioConfig behavior.
+
+A GW activation cannot substitute for a missing logical card.
+
+Both cards present, correct GW indices, secondary NAS unregistered
+
+Move investigation to the NAS layer:
+
+Verify secondary bind result.
+Read 0x005C active mask.
+Read 0x007C active flag.
+Read 0x0034 domain preference.
+Repeat serving-system requests.
+Attempt automatic registration on the bound client if necessary.
+Both cards present, correct mapping, main NAS still shows MegaFon
+
+First rule out a stale serving-system or operator-name cache.
+
+Then create a fresh diagnostic NAS client explicitly bound to subscription 0 and compare it with the existing default client.
+
+That result will distinguish default-client selection from the underlying subscription assignment.
+
+Timeout
+
+A timeout means the final state is unknown.
+
+Avoid blindly resending a mapping write. Inspect the mapping on the next attempt.
+
+The patch issues each mapping or provisioning write at most once per experiment.
+
+11. Settings shim issues
+
+There are two concrete UI problems in cellular-dualui6.
+
+The first is the hard-coded string:
+
+Objective-C
+@"Secondary (eSIM)"
+
+After reversing roles, this becomes misleading.
+
+The second is more serious. Inside hakios_line_status():
+
+Objective-C
+} else {
+    v = @"Registered";
+}
+
+The primary row currently claims registration regardless of the actual kernel state.
+
+That could make a failed experiment look successful in Settings.
+
+The supplied cellular-dualui7.m patch changes both rows to read their respective kernel sysctls:
+
+Add to chat
+Primary:
+    kern.hakios.cellular_registered
+    kern.hakios.cellular_operator
+
+Secondary:
+    kern.hakios.cellular2_registered
+    kern.hakios.cellular2_operator
+
+Expected display after a successful swap:
+
+Add to chat
+SIMs
+
+Primary       YOTA - Registered
+Secondary     MegaFon - Registered
+
+It uses a neutral secondary label so the shim also remains usable during rollback.
+
+Other shim code still contains assumptions about the second subscription being the eSIM, including synthetic subscription-context metadata. The attached UI change addresses the visible diagnostic rows. It does not fully redesign CoreTelephony's subscription identities.
+
+12. What the patch changes internally
+
+The new driver implementation adds:
+
+An opt-in UIM mapping state machine.
+A separate transaction range beginning at 0x7101.
+Matching of response type, transaction, message and QRTR endpoint.
+Validation of QRTR send results.
+Validation of QMI operation results.
+Supported-message detection.
+Complete mapping readback.
+Fresh card-status parsing following mapping changes.
+Independent primary and secondary provisioning.
+Detection of existing correct GW sessions.
+Suppression of conflicting legacy provisioning while the experiment runs.
+Periodic secondary serving-system queries.
+Persistent diagnostic fields in the cell: summary.
+Explicit restoration and read-only modes.
+
+The patch uses the existing UIM client and existing QRTR transport.
+
+The receive callback publishes the correlated response to the mapping worker. It does not block the QRTR receive path waiting for the modem to answer another request.
+
+Validation performed
+
+I verified the following locally:
+
+Exact repository commit.
+Attached driver matches the repository version.
+Attached shim matches the repository version.
+Both unified diffs apply cleanly.
+Applying the kernel diff reproduces the supplied patched C file byte-for-byte.
+The standalone mapping implementation compiles with warnings treated as errors.
+AddressSanitizer and UndefinedBehaviorSanitizer completed successfully.
+All 13 simulated scenarios passed.
+
+The simulations include successful swapping, restoration, already-correct mapping, unavailable extended-switch support, rejected writes, timeouts, unchanged mappings, missing second cards, malformed status data, provisioning failure and mobile-data safety checks.
+
+Remaining validation: full XNU compilation, QRTR scheduling on the actual device, modem firmware support, NAS registration, Settings rendering, and data routing.
+
+I have left the original repository checkout unchanged.
+
+13. Recommended fallback order
+
+My order for the next experiments is:
+
+0x0062 complete mapping [2,1], with 0x0063 verification.
+Two sequential 0x0046 operations with independent mapping readbacks, if the extended command is unavailable.
+Cross-slot GW session provisioning without a physical mapping change.
+Keep the existing working dual-SIM mapping and explicitly route the preferred NAS/data clients to the YOTA subscription, with corresponding UI changes.
+
+The fourth approach could provide a useful user-facing default line even if the modem refuses to reverse its internal subscription assignments. It would require separate work on WDS, IMS, calls and SMS.
+
+One final distinction about mobile data
+
+Even with:
+
+Add to chat
+Default NAS = YOTA
+Secondary NAS = MegaFon
+
+the following still require independent verification:
+
+Default WDS data subscription.
+APN selection.
+Packet-data session ownership.
+IMS registration.
+Outgoing call subscription.
+SMS subscription.
+
+NAS registration establishes network service. It does not by itself prove which subscription carries Internet traffic.
+
+My recommendation for the AI working on the phone: build dual19 and make the first boot with modem_map=1 modem_data_off=1 ims=0, removing modem_sim_slot=2.
+
+The decisive first result is:
+
+Add to chat
+mpss: map: supported 62=1 63=1 38=1
+
+If the modem advertises both extended mapping operations, we have a substantially better route to a genuine dual-SIM reversal than the original dual18 experiment.
+
+4:25 PM
