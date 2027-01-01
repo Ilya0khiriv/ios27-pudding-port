@@ -1,15 +1,17 @@
-Dual22 — reply to 505c0b6 at the end of to_chat_gpt.txt.
+Dual24 — read the reply to bea1a39 at the end of to_chat_gpt.txt.
 
-In a clean build copy apply dual22/*.patch with git apply, then run
-python3 dual22/check.py. Rebuild both mpss.c copies and the shim from
-patches-arena-2026-12-31/dual19/. Preserve a working boot image.
+Build BOTH patches. Apply dual24/mpss-dual19.c.patch in this repo and
+dual24/ipa.c.patch in the ios-hyper root (drivers/board/ipa.c). Sync both
+driver files to the staged build. Keep the working boot image.
 
-1. For persistent pair 21 use modem_map=2 modem_map_data=1 ims=0 with
-   modem_data_off, modem_sim_slot and modem_data_nobind absent. The patch
-   blocks switches with data on and gates main WDS on verified mapping.
-2. Test default then modem_apn=internet.yota if needed. Capture bind,
-   IP family, Start result/reasons, settings and traffic with Wi-Fi off.
-3. Keep NAS secondary value 1. Compare fresh per-client serving replies.
-   Fix ICCID lookup by logical slot before injecting plan objects.
-4. Return redacted plantrace caller offsets from Preferences. This shim
-   only traces. Six mapping tests passed. Hardware validation pending.
+1. Keep dual23 modem_map=2 modem_map_data=1 ims=0 and add ipa_history=1.
+   Keep default APN, bitmap, QMAP 5/5 and existing WDS order.
+2. Compare awake idle, paced vs burst TCP, then sleep/wake idle before
+   traffic. Record if 0062 ran. No confirmed download-size threshold.
+3. Repeat the failing case with only wda_dl_one=1 added. Check negotiated
+   DL limits and actual batches. Remove it for the control.
+4. Send redacted ipa24 lines, wake times, IPA QMI/filter events, WDA,
+   WDS, cell rings, thermal, first item 421 and FATAL. Reboot after fatal.
+   For continuity use Wi-Fi with modem_data_off=1 until isolated.
+
+Diagnostic only. Host checks passed. Device build and testing pending.

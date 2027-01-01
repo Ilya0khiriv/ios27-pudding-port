@@ -562,3 +562,122 @@ Then the modem died (15:05:39-45 UTC; mwatch +37560 ms; hakios "at 97 s"):
 Q1. LTE data on YOTA finally works (pair 21, WDS on the primary subscription, 10.166.17.195, 4.6 MB in). It dies after the first page load with the modem assert ipa_ipfltr.c:2837 "IPA Assert: pkt_hdr != NULL failed". What is your read: is it from our IPA setup (ipa55 v5.5, QMAP aggregation 5/5, no ipfltr/route rules installed by us), from something the modem's ipa_ipfltr expects (rules, routing table, endpoint 2/24, UL/DL filters) or from the packets our side feeds it? What do we capture next (we only have the SMEM item 421 text; ipa55 watch registers; packet sizes)?
 Q2. Any change you want in the WDS/WDA/DPM sequence (aggregation off, different data format, UL checksum) before looking at IPA filters?
 Q3. Until that is fixed, anything to keep the modem from crashing (e.g. does the first big download trigger it)?
+
+
+## Reply to bea1a39 — dual24, isolate wake and traffic before changing IPA rules
+
+Q1. Treat this as a modem firmware assertion during a working data session.
+The expression only tells us that firmware expected a non-null pkt_hdr at
+that point. It gives no packet direction, source, table index, ownership
+or allocation failure reason. It could be a parse failure, an unavailable
+header object or a stale reference after a state transition. We lack the
+matching firmware source/stack. This differs from the earlier init_done
+ordering assertion and the GSI status assertion. The successful WDS 0020,
+002d settings and bidirectional traffic argue against a permanently wrong
+APN, mux or endpoint. No reported AP SMMU faults or GSI channel errors
+does not exclude a modem-side fault. Compare EE1 type and GSI error log
+before the first item 421 report. A change after FATAL may be a consequence.
+
+The session DOWN counters are cumulative, including background traffic.
+They do not date the last packet or establish a 4.6 MB threshold. The wall
+clock gap suggests sleep, but confirm with explicit suspend/resume events.
+mwatch elapsed, kernel absolute ticks and UTC have different origins and
+sleep behavior. The Safari and failure timestamps overlap. Don't assume
+which came first. Log the first item 421 observation separately from FATAL.
+
+Source findings (checked against the kernel-src snapshot and ios-hyper
+90a5447, whose ipa.c and cell.c match byte-for-byte here)
+* ipa.c initializes zero-rule tables. use_v55 selects TX endpoint 2/channel
+  11 and RX endpoint 24/channel 1. cell.c defaults cell_fix_bitmap to 1
+  and once the session is up calls hakios_ipa55_fix_bitmap to rewrite
+  0x94e6 at 408/488/508/588 hex and flush caches. Check its actual log.
+  This matters even without AP-authored per-flow rules.
+* mpss.c handles IPA 0023 by acknowledging IDs without programming those
+  rules and can return success for unrecognized layouts. Correlate actual
+  0023/0024/0027, INIT_DRIVER and 004e transactions with WDS up, wake and
+  failure. Keep direction, counts, lengths, rule IDs and timestamps. If
+  reproducible without these transitions, deprioritize dynamic rules.
+  Compare stock Android on the same firmware before changing table
+  ownership. Don't replay the IMS 0037 blob or disable the bitmap blindly.
+* cell_transmit passes Ethernet length minus 14 to hakios_ipa_transmit.
+  cell_routed checks destination and minimum size, not IPv4 total length.
+  TX puts that entire length in BE QMAP with pad=0. Compare IPv4 total
+  against QMAP length minus pad, version/IHL, MTU, fragmentation and
+  protocol. Ethernet padding can explain excess bytes. Verify any
+  difference in the live build before trimming. Never truncate fragments
+  to a transport-layer length. Check outstanding checksum/offload flags
+  if lengths are sound. Separate transmit_raw control ACKs from IP data.
+  receive_event previously broke silently on a malformed QMAP boundary.
+
+New diagnostic patches in dual24/ must be built together. Apply
+mpss-dual19.c.patch at the repo root, then copy the updated driver into
+the real source and staged inputs. Apply ipa.c.patch at the ios-hyper
+root containing drivers/board/ipa.c and synchronize its staged copy too.
+Check with git apply --check in each respective root first. Do not apply
+both in the same root. The MPSS patch references the new IPA dump symbol.
+
+Add ipa_history=1 to the working dual23 arguments. Keep ims=0. The rings
+retain 32 TX submissions, 32 RX QMAP frames and 32 raw ACK submissions
+separately. On the NAS thread's modem-dead path look for ipa24 lines.
+Order by raw mach_absolute_time tick across rings. They are AP observations
+at submission/receive, not modem completion times. agg is RX buffer bytes,
+flags is QMAP byte 0, len excludes four header bytes but includes pad,
+frag is IPv4 MF and offset, maxBatch counts parsed frames per RX buffer.
+badQMAP counts incomplete/unparsed buffer tails, including possible padding.
+An ACK has no parsed IP fields. No addresses, ports or payload are saved by
+the new recorder. Redact existing raw dumps. Capture cell: rings, counters,
+ipa55 watch, QMAP COMMAND and ACK outcomes and thermal transitions too.
+A hard reset before NAS observes modem_dead can lose the dump. A short
+ring can roll past the trigger. If so freeze earlier at first crash reason
+in a safe thread context. Don't read clock-gated IPA registers after FATAL.
+The patch also clears stale NAS2 registration/name/binding on modem death.
+
+Q2. Preserve DPM, WDA, WDS ordering and the working default APN. Keep
+raw IP 2, QMAP 5/5, mux 1, IPv4 and checksum offload disabled. QMAP 5
+is the protocol enum, not five packets. The AP submits one framed uplink
+per TRE. The existing WDA 0020 DL limits are TLV 15 = 16 datagrams and
+16 = 14336 bytes. First run unchanged. If reproducible, add only
+wda_dl_one=1. It changes 15 04 00 10 00 00 00 to 15 04 00 01 00 00 00,
+preserving size and framing. Inspect reply TLVs 15/16 and actual batches.
+A missing/ignored limit or unchanged batches is inconclusive. The IPA RX
+endpoint may aggregate independently. A change in outcome also changes
+timing and IRQ load, so repeat the baseline. Do not turn off QMAP, skip
+WDA, add UL checksum metadata, or change endpoint numbers in this test.
+
+The dual23 one-shot switch is reasonable for this controlled boot with
+IMS off and the main WDS gate intact. DPM/WDA may still run beforehand.
+Record whether 0062 actually ran, and compare a verified pair-21 boot
+without a switch. Don't infer that every flash resets mapping. The late
+UIM retry addresses the missed probe. Keep the one-shot guard. Don't
+retry mapping writes after a timeout or during an active data session.
+
+Q3. No proven prevention yet. Use a recoverable test boot. Keep brightness
+low and temperature comparable. Avoid intentionally stressing a hot phone.
+Run one variable at a time and stop each run at the first fatal event.
+1. Keep awake with data up and idle beyond 97 active seconds, ideally
+   3 minutes. Record traffic deltas, including background traffic.
+2. Still awake, use a controlled HTTPS/TCP download with known size, first
+   small then 256 KiB, 1 MiB and 5 MiB, pausing between steps. Compare
+   a paced transfer with a burst of equal bytes. Avoid Safari prefetch and
+   HTTP/3 in this control. Check TCP vs UDP/QUIC separately later.
+3. On another boot with matched initial mapping, sleep for roughly six
+   minutes and wake without opening Safari. Observe idle first, then repeat
+   the small request and same transfer. Record wake, WDS status, first TX,
+   first RX, first item 421 and FATAL. Compare with the always-awake run.
+4. Repeat the shortest failing case with wda_dl_one=1, then remove it.
+   Wake-only failure prioritizes retained state/queue ownership. Burst-only
+   failure prioritizes resource pressure and framing. A consistent packet
+   anomaly just before failure merits a narrow validation fix. None of
+   these comparisons alone proves the proprietary firmware cause.
+
+Until isolated, use Wi-Fi and modem_data_off=1 for the conservative fallback
+if modem continuity matters. For LTE experiments avoid background downloads
+and long sleep with an active session. Turning mobile data off before sleep
+and back on after wake is a separate workaround trial. Verify WDS actually
+stops. Pacing is only a hypothesis. Stop traffic and reboot after FATAL.
+Keep the planItems offsets for later, without changing the shim in this test.
+
+Validation here covered applying both diffs and sanitized host tests of the
+extracted ring and WDA layouts (default and one). No XNU build, device run
+or crash prevention verified. WDA reference
+https://github.com/linux-mobile-broadband/libqmi/blob/main/data/qmi-service-wda.json

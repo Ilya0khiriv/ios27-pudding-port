@@ -1,0 +1,123 @@
+--- a/drivers/board/ipa.c
++++ b/drivers/board/ipa.c
+@@ -35,6 +35,7 @@
+  */
+ #include <stdarg.h>
+ #include <kern/clock.h>
++#include <mach/mach_time.h>
+ #include <kern/kalloc.h>
+ #include <kern/locks.h>
+ #include <libkern/libkern.h>
+@@ -716,6 +717,61 @@
+ 
+ static void transmit_event(struct channel *ch, const struct event *e, __unused void *context);
+ 
++/* Only metadata. Writers already hold ipa_lock. Keep directions independent. */
++struct ipa_sample {
++	uint64_t tick;
++	unsigned len, mux, flags, ip, ihl, total, proto, frag, slot, aggregate;
++};
++static struct ipa_sample recent[3][32];
++static unsigned records[3], bad_frames, max_batch;
++static uint32_t ipa_history;
++
++static void
++ipa_record(unsigned kind, unsigned slot, unsigned aggregate, const uint8_t *frame, unsigned n)
++{
++	if (!ipa_history || n < 4) return;
++	unsigned pad = frame[0] & 63;
++	unsigned len = n - 4;
++	struct ipa_sample r = { .tick = mach_absolute_time(), .len = len, .slot = slot,
++	    .aggregate = aggregate, .mux = frame[1], .flags = frame[0] };
++	if (!(frame[0] & 0x80) && len >= pad + 20) {
++		const uint8_t *ip = frame + 4;
++		r.ip = ip[0] >> 4;
++		if (r.ip == 4) {
++			r.ihl = (ip[0] & 15) * 4;
++			r.total = (unsigned)ip[2] * 256 + ip[3];
++			r.proto = ip[9];
++			r.frag = ((unsigned)ip[6] * 256 + ip[7]) & 0x3fff;
++		}
++	}
++	recent[kind][records[kind]++ % 32] = r;
++}
++
++void hakios_ipa_history_dump(void);
++void
++hakios_ipa_history_dump(void)
++{
++	static struct ipa_sample saved[3][32];
++	unsigned counts[3], bad, peak;
++	if (!ipa_history) return;
++	lck_mtx_lock(&ipa_lock);
++	memcpy(saved, recent, sizeof(saved));
++	memcpy(counts, records, sizeof(counts));
++	bad = bad_frames;
++	peak = max_batch;
++	lck_mtx_unlock(&ipa_lock);
++	printf("ipa24: ticks %llu tx/rx/ack %u/%u/%u badQMAP %u maxBatch %u\n",
++	    (unsigned long long)mach_absolute_time(), counts[0], counts[1], counts[2], bad, peak);
++	for (unsigned k = 0; k < 3; k++) {
++		for (unsigned j = counts[k] > 32 ? counts[k]-32 : 0; j < counts[k]; j++) {
++			const struct ipa_sample *r = &saved[k][j%32];
++			printf("ipa24: %llu %s slot %u agg %u mux %u flags %x len %u ip %u ihl %u total %u proto %u frag %x\n",
++			    (unsigned long long)r->tick, k == 0 ? "tx" : k == 1 ? "rx" : "ack",
++			    r->slot, r->aggregate, r->mux, r->flags, r->len, r->ip, r->ihl, r->total, r->proto, r->frag);
++		}
++	}
++}
++
+ /* A frame already in QMAP (its header included) to the modem; with ipa_lock held (the poll's). */
+ static bool
+ transmit_raw(const uint8_t *frame, size_t length)
+@@ -732,6 +788,7 @@
+ 		return false;
+ 	}
+ 	slot = ch->next % ch->slots;
++	ipa_record(2, slot, 0, frame, (unsigned)length);
+ 	memcpy((void *)slot_virt(ch, slot), frame, length);
+ 	dma_sync(slot_virt(ch, slot), length);
+ 	tre_fill(ch, ch->next, slot_phys(ch, slot), (uint16_t)length, TRE_TYPE_XFER | TRE_IEOT | TRE_BEI);
+@@ -779,13 +836,16 @@
+ 		    buffer[0], buffer[1], buffer[2], buffer[3], buffer[4], buffer[5], buffer[6], buffer[7]);
+ 	}
+ 	if (ch->qmap) {
+-		for (uint32_t at = 0; at + 4 <= length;) {
++		uint32_t at = 0, batch = 0;
++		for (; at + 4 <= length;) {
+ 			uint32_t pad = buffer[at] & 0x3f, cmd = buffer[at] & 0x80, mux = buffer[at + 1];
+ 			uint32_t packet = (uint32_t)buffer[at + 2] << 8 | buffer[at + 3];
+ 
+ 			if (packet == 0 || at + 4 + packet > length || pad > packet) {
+ 				break;
+ 			}
++			ipa_record(1, slot, length, buffer + at, 4 + packet);
++			batch++;
+ 			if (cmd == 0) {
+ 				ch->packets++;
+ 				rc->packets++;
+@@ -814,6 +874,8 @@
+ 			}
+ 			at += 4 + packet;
+ 		}
++		if (at != length) bad_frames++;
++		if (batch > max_batch) max_batch = batch;
+ 	} else {
+ 		ch->packets++;                          /* the LAN endpoint: looked at, dropped */
+ 	}
+@@ -862,6 +924,7 @@
+ 	buffer[2] = (uint8_t)(length >> 8);
+ 	buffer[3] = (uint8_t)length;
+ 	memcpy(buffer + 4, packet, length);
++	ipa_record(0, slot, 0, buffer, (unsigned)length + 4);
+ 	dma_sync((vm_offset_t)buffer, length + 4);
+ 	tre_fill(ch, ch->next, slot_phys(ch, slot), (uint16_t)(length + 4), TRE_TYPE_XFER | TRE_IEOT | TRE_BEI);
+ 	ch->next++;
+@@ -1184,6 +1247,7 @@
+ 		}
+ 		PE_parse_boot_argn("modem_ipa_data_trace", &off, sizeof(off));
+ 		trace = off != 0;
++		PE_parse_boot_argn("ipa_history", &ipa_history, sizeof(ipa_history));
+ 	}
+ 	if (PAGE_SIZE != RECEIVE_BUFFER) {
+ 		printf("ipa: pages of %lu bytes, not %u: no data path\n", (unsigned long)PAGE_SIZE, RECEIVE_BUFFER);
