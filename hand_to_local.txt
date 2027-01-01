@@ -1,17 +1,17 @@
-Dual24 — read the reply to bea1a39 at the end of to_chat_gpt.txt.
+Dual24 recovery — read the reply to 3bbb552 at the end of to_chat_gpt.txt.
 
-Build BOTH patches. Apply dual24/mpss-dual19.c.patch in this repo and
-dual24/ipa.c.patch in the ios-hyper root (drivers/board/ipa.c). Sync both
-driver files to the staged build. Keep the working boot image.
+Check the pending fastboot rollback first. No second writer or reboot
+during transfer. Verify the Mac dual23 SHA and completed boot_b write.
+Confirm SpringBoard on dual23 before any experiment. Leave A and DSU alone.
 
-1. Keep dual23 modem_map=2 modem_map_data=1 ims=0 and add ipa_history=1.
-   Keep default APN, bitmap, QMAP 5/5 and existing WDS order.
-2. Compare awake idle, paced vs burst TCP, then sleep/wake idle before
-   traffic. Record if 0062 ran. No confirmed download-size threshold.
-3. Repeat the failing case with only wda_dl_one=1 added. Check negotiated
-   DL limits and actual batches. Remove it for the control.
-4. Send redacted ipa24 lines, wake times, IPA QMI/filter events, WDA,
-   WDS, cell rings, thermal, first item 421 and FATAL. Reboot after fatal.
-   For continuity use Wi-Fi with modem_data_off=1 until isolated.
+Likely loader refusal before XNU. The archived line is 526 bytes plus
+82 from earlier loader logs = 608, one over the EFI binary's 607 limit.
+Look for "the boot arguments are 1 characters past" on xnuloader only.
 
-Diagnostic only. Host checks passed. Device build and testing pending.
+After recovery, run from repo root with a fresh output name
+python3 dual24/boot_budget.py boot/boot_b-9197b200-dual24.img --variant off --out /private/tmp/d24-off.img
+
+This removes only ipa_history=1 with the same dual24 kernel. Verify SHA
+against the full reply. Then try --variant history (drops wallpaper_raster=0
+to keep tracing). Save loader cmdline, first kernel output and WDS status.
+These are offline-tested, unbooted candidates. No flashing by the script.

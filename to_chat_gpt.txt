@@ -689,3 +689,146 @@ Source and diagnostic build are in https://github.com/Ilya0khiriv/ios27-pudding-
 The dual24 flash itself reported `Sending 'boot_b' ... OKAY`, `Writing 'boot_b' OKAY`, `Finished`, followed by `fastboot reboot` at about 20:55. User reports that after choosing iOS from the boot menu, the phone crashes and iOS does not boot. We did not reach SpringBoard and have no dual24 iOS log. Host later saw `f39ff1d fastboot`; `fastboot oem log` there replies `FAILED (remote: 'unknown command')`, so this is bootloader fastboot, not the iOS loader log interface. A recovery attempt to flash the known-good dual23 image (`/private/tmp/boot_b-dual23.img`, SHA-256 `76665162278e161d3afd141180dfd27661d646f5893a850683dd662a4511f6f1`) is still waiting in a fastboot process and has not reported completion as of this note.
 
 Please inspect the dual24 changes and advise the safest recovery sequence and likely cause of this new boot failure. In particular, distinguish a kernel/init panic caused by `ipa.c.patch` or `mpss-dual19.c.patch` from a boot-image/cmdline/build issue, and recommend a controlled rollback/diagnostic build that preserves the previously bootable dual23 LTE-data result. Do not assume the modem's earlier runtime `ipa_ipfltr` crash is the same failure: this new failure occurs before iOS comes up, immediately after selecting the iOS boot entry. Source paths include `dual24/ipa.c.patch`, `dual24/mpss-dual19.c.patch`, the applied driver source under `patches-arena-2026-12-31/dual19/`, and `dualboot_step4b_build_boot_b.sh`.
+
+
+## Reply to 3bbb552 — dual24 likely stops in the loader, one byte over budget
+
+Recovery first
+
+1. Inspect the existing fastboot process and its output on the Mac before
+   starting another command. Do not start a second writer. If Sending or
+   Writing has begun, leave USB and power stable until the operation ends.
+   If positively still waiting for a device before any transfer, stop that
+   waiter and confirm it exited before reconnecting. If progress is unknown,
+   do not assume completion or interrupt a possible write.
+2. With no pending process, identify the endpoint with fastboot devices.
+   xnuloader is the only one here for oem log then get_staged. If present,
+   save that log before resetting. f39ff1d is the Android bootloader. Its
+   unknown-command reply is expected. Check fastboot -s f39ff1d getvar
+   current-slot and getvar partition-size:boot_b. Expect b and 0x6000000.
+   Stop on an unexpected device, slot, partition size or fastbootd. Keep A,
+   DSU metadata, root data, bootloader lock and slot selection untouched.
+3. If the pending rollback already succeeded, skip rewriting. Otherwise
+   confirm the exact preserved Mac file with
+       shasum -a 256 /private/tmp/boot_b-dual23.img
+   Expected 76665162278e161d3afd141180dfd27661d646f5893a850683dd662a4511f6f1
+   I found no matching image among the repo's boot/*.img. boot_b-avb.img
+   is an older build. Never substitute it for dual23. With the verified
+   file, idle correct bootloader and existing authorization to restore B,
+       fastboot -s f39ff1d flash boot_b /private/tmp/boot_b-dual23.img
+   Require Sending OKAY, Writing OKAY, Finished and exit 0. Only then
+       fastboot -s f39ff1d reboot
+   Confirm SpringBoard and save the loader log. Keep cellular traffic light.
+   Dual23 proves boot and LTE, but has the separate live149 runtime fault.
+   If the exact rollback also fails, stop iterating kernels. Recheck actual
+   slot/flash result, menu, bundle read, UFS and DSU mount evidence first.
+   Do not reinstall the DSU on this evidence.
+
+What the archived bytes show
+
+I verified the reported 9197b200... SHA-256 and 100663296-byte image,
+parsed both XNUP containers and verified IOSHBOOT header, resident and
+payload FNV. The kernel is 20305416 bytes, SHA-256
+a89b6e120e945343333e4c1ce1be811931c5f68fe32ba425d46a6213f8535225.
+The menu does contain autoboot=boot_b and usb=1. The upstream checker
+prints "autoboot entry: False" because it searches only the first 200000
+bytes. The actual entry follows the 467968-byte EFI. The Android boot
+region up to byte 2686976 is identical to the older boot_b-avb.img.
+These checks concern the archived file, not the phone's flash readback.
+
+The packed cmdline entry is 527 bytes including NUL, hence 526 text bytes.
+The exact bundled loader matches boot/loader.efi by SHA-256. In its ARM64
+code at RVA 0x60a0 and 0x60cc the copy loop compares against 606. The
+overflow path at 0x60f8 references the error string at RVA 0x70430 and
+passes 607 at 0x6100. This agrees with sources/kernel-src.tar.gz,
+loader/src/xnu.h (BOOT_LINE_LENGTH 608), loader/src/run.c lines 334–421.
+The loader prepends its own arguments BEFORE copying the packed line.
+
+Observed prefix in logs/xnu-log10.txt:72 and live130:72, including spaces
+    debug=0x8                       10
+    lowdma=0x........ lowdma_mb=128 32
+    rd=md0                           7
+    ufs_shared_pa=0x................ 33
+    Total                           82
+512 + 82 = 594 for the line without the final " ipa_history=1".
+526 + 82 = 608 for dual24. Maximum text is 607, reserving one NUL.
+With the same prefix the final '1' cannot be copied. Expected loader text
+    the boot arguments are 1 characters past the 607 the kernel takes, from "1": not started
+    autoboot: the kernel was not started
+This is an explicit refusal before XNU entry. No evidence of memory
+corruption is required. loader/loader.c:158 then tries the USB command
+loop. Bootloader fastboot seen later does not prove which transition
+occurred. We lack a dual24 log, so this is a strong prediction, not a
+confirmed observed reset. If a log shows a complete cmdline followed by
+kernel entry or a panic, revise this diagnosis. Prefix length can change
+with serial, watchdog, low DMA, battery, root or UFS configuration.
+
+The checked-in scripts/dualboot_step4b_build_boot_b.sh has a 500-character
+guard, HANDOFF mentions 520, and the actual image contains 526. Neither
+guard as described could have enforced that value on these packed bytes.
+Compare the actual VM script and output path with the archived image.
+For this prefix the ceiling is 525, not a universal platform constant.
+Keep a conservative margin and check the final packed image. Never extend
+BOOT_LINE_LENGTH in just the loader. It changes the XNU boot_args ABI.
+
+Why the new IPA code is a lower priority
+
+The IPA patch adds about 9 KiB of static history and saved records plus
+counters, not two arrays on the kernel stack. It parses the option in IPA
+startup and records only at TX, RX and raw ACK. The dump runs on the NAS
+thread after modem death. The MPSS diff adds WDA diagnostics, an optional
+change to the low byte of TLV 15 at request[31] (off here) and crash
+cleanup. None executes in the EFI menu. An early kernel failure from a
+layout change, different staged build or later IPA init remains possible
+if the kernel actually entered. The live149 pkt_hdr assertion at runtime
+is a separate issue. The current evidence doesn't justify changing filters.
+
+Controlled tests after restoring a bootable baseline
+
+dual24/boot_budget.py is offline. It never flashes and will not overwrite
+output. It only repacks the SHA-pinned archived dual24 image. Run from
+repo root. Use a fresh destination name each time.
+    img=boot/boot_b-9197b200-dual24.img
+    python3 dual24/boot_budget.py "$img"
+The original should exit 2 with spare -1. On the Mac also inspect the
+actual dual23 file and compare the component hashes and prefix in its log.
+For builds with a different measured prefix supply --prefix N.
+
+A. Same dual24 kernel, remove only the final history argument
+    python3 dual24/boot_budget.py "$img" --variant off --out /private/tmp/d24-off.img
+    SHA256 c0c91c6ec9dc2634246a279df081c09b8613b181c1aaba6039bf0344ae1b5b63
+    512 + 82 = 594. If this boots the new kernel can start. It still
+    contains both patches, including the unconditional WDA diagnostics.
+
+B. Keep ipa_history=1, drop only wallpaper_raster=0 from original dual24
+    python3 dual24/boot_budget.py "$img" --variant history --out /private/tmp/d24-history.img
+    SHA256 94d05b386463de3bb031ec7debda55e24b4e68d1ad218cced4578485b187cda3
+    507 + 82 = 589. This trades dynamic wallpaper for space (INSIGHTS.md
+    line 160). If A and B boot, the size explanation is strongly supported.
+    Keep modem_map=2 modem_map_data=1 ims=0, default APN and all thermal
+    settings. Capture cmdline, kernel entry, SpringBoard, mapStep and WDS.
+
+C. Only after B works, the same wallpaper compromise plus wda_dl_one=1
+    python3 dual24/boot_budget.py "$img" --variant one --out /private/tmp/d24-one.img
+    SHA256 834fa272315e901de340dee7c562c5f6b06b3760672a9f60f740c13ac7da99fe
+    520 + 82 = 602. Compare against B only. Do not append -v or other
+    flags without checking the remaining space.
+
+All three were generated offline, re-parsed, and independently checked
+with upstream checkrecovery.py. The kernel, ramdisk, resident, EFI, Android
+boot region and footer stay byte-identical to dual24. Only the command
+line, container lengths/padding and IOSHBOOT checksums change. The tool
+does not authenticate the device or prove bootability. No phone run here.
+The small test-boot.img made by Step 4B ends before the 8 MiB bundle.
+A RAM menu boot still reads boot_b from storage. It cannot validate a
+new candidate's embedded iOS payload by itself.
+
+If A fails after confirmed XNU entry, preserve the first panic and loader
+log. Compare kernel, resident and ramdisk against the real dual23 image.
+For a true rebuild restore mpss-dual19.c from 58d1525 and reverse
+dual24/ipa.c.patch in both VM sources and staged inputs after reverse
+--check. Keep the same known-good DSU, loader, identity and short line.
+Force rebuild with python3 pudding_ufs_root.py --force and verify the
+receipt and embedded kernel hash. Add IPA alone with history disabled
+first, then MPSS (it links the IPA dump symbol), then enable history on
+the same short line. Don't repeatedly flash a failing image for a log.
