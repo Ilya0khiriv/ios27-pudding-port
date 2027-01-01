@@ -6935,6 +6935,9 @@ wda_send_format(void)
 		return;
 	}
 	request[5] = sizeof(request) - 7;
+	/* Seven bytes of QMI header, three 7-byte TLVs, then TLV 15. */
+	if (option("wda_dl_one")) request[31] = 1;
+	tell("mpss: wda: requested DL datagrams %u, bytes 14336\n", request[31]);
 	tell("mpss: wda: about to set the data format of the embedded port: raw IP in QMAP, no checksum offload\n");
 	qrtr_send(wda_port, wda_node, wda_port_number, request, sizeof(request));
 }
@@ -6958,6 +6961,13 @@ wda_receive(__unused void *context, __unused uint32_t node, __unused uint32_t po
 	if ((v = qmi_tlv(m, length, 0x11, &size)) != NULL && size >= 4) { link = (uint32_t)(v[0] | v[1] << 8 | v[2] << 16 | v[3] << 24); }
 	if ((v = qmi_tlv(m, length, 0x12, &size)) != NULL && size >= 4) { ul = (uint32_t)(v[0] | v[1] << 8 | v[2] << 16 | v[3] << 24); }
 	if ((v = qmi_tlv(m, length, 0x13, &size)) != NULL && size >= 4) { dl = (uint32_t)(v[0] | v[1] << 8 | v[2] << 16 | v[3] << 24); }
+	for (unsigned tag = 0x15; tag <= 0x16; tag++) {
+		v = qmi_tlv(m, length, (uint8_t)tag, &size);
+		if (v && size == 4) {
+			unsigned value = v[0] | (unsigned)v[1] << 8 | (unsigned)v[2] << 16 | (unsigned)v[3] << 24;
+			tell("mpss: wda: reply DL %s %u\n", tag == 0x15 ? "datagrams" : "bytes", value);
+		} else tell("mpss: wda: reply TLV %x missing or invalid\n", tag);
+	}
 	wda_set = result == 0;
 	wda_done = true;
 	tell("mpss: wda: THE DATA FORMAT %s: result %u error %u; link layer %u (2: raw IP), aggregation up %u down %u (5: QMAP)\n",
@@ -11980,6 +11990,13 @@ nas_thread(__unused void *parameter, __unused wait_result_t result)
 				    "boot\n", now_us() / 1000000ull, text, sim_absent ? "out" : "in", slot_questions, nas_polls);
 				wds_handle = 0;
 				data_session_stop("the modem crashed");
+				nas2_bound = false;
+				cellular2_registered = 0;
+				cellular2_operator[0] = 0;
+				if (option("ipa_history")) {
+					extern void hakios_ipa_history_dump(void);
+					hakios_ipa_history_dump();
+				}
 				cellular_no_service = 1;        /* (cellular_up stays: at 0 the status bar is no longer looked after) */
 				cellular_registered = cellular_bars = cellular_dbm = cellular_radio = 0;
 				cellular_operator[0] = 0;
