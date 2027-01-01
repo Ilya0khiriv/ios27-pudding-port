@@ -1,3 +1,7 @@
+# Recovery baseline — dual23 (flashed/booted and LTE data verified 2027-01-01; separate modem runtime fatal)
+
+- `boot_b-76665162-dual23-lte-data-known-good.img` (100663296 B, SHA-256 `76665162278e161d3afd141180dfd27661d646f5893a850683dd662a4511f6f1`) — known iOS boot and YOTA LTE data session verified in dual23; later modem `ipa_ipfltr.c:2837 pkt_hdr != NULL` fatal after wake/Safari at 97 s. Use as recovery baseline only, not as a crash-free modem build.
+
 # Dual24 offline budget variants (generated 2027-01-01; NOT yet flashed or device-tested)
 
 Both images are integrity-checked repacks of `boot_b-9197b200-dual24.img` by `dual24/boot_budget.py`; kernel, ramdisk, EFI loader and resident are unchanged. The measured historical loader prefix is 82 bytes; EFI limit is 607 bytes.
