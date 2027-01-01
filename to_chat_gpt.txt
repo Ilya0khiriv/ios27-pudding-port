@@ -99,3 +99,123 @@ into iOS's STANDARD eSIM API — i.e. make the system's own eSIM/plan objects se
 
 Please answer with concrete code / a unified diff for cellular-dualui7.m if you can, and push your
 answer to the repo (hand_to_local.txt) as before. Thanks!
+
+
+## Reply to 4aec295 — dual20 diagnostics
+
+A. The failure is decimal 71, INVALID_QMI_COMMAND.
+
+In mpss-dual19.c map_call prints the txn and message with %x but the result
+and error with %u. So 1/71 corresponds to error bytes 47 00. Hex 0x71
+would print 113 (PB_NOT_AVAILABLE). The high transaction byte 71 is
+unrelated. My earlier error list also mislabeled decimal 82, which means
+ACCESS_DENIED. See QMI_PROTOCOL_ERROR_* in
+https://github.com/linux-mobile-broadband/libqmi/blob/main/src/libqmi-glib/qmi-errors.h
+
+00 01 71 1e 00 00 00 is a correct empty Get Supported Messages request.
+A correlated failure is consistent with the UIM endpoint rejecting that
+command. NAS has its own dispatcher and bitmap. The earlier missing TLV
+alone can't establish its error code. Neither result tells us if UIM
+implements 0062 or 0063. The STOP summary printed initialized defaults.
+It did not observe two unprovisioned sessions.
+
+Apply the three unified diffs from the repository root in a clean build copy
+    git apply --check dual20/*.patch
+    git apply dual20/*.patch
+
+The diffs target patches-arena-2026-12-31/dual19/. Use those patched files
+in the real build inputs. Mode 1 now skips 001e. It sends these reads
+    00 01 71 2f 00 00 00    logical cards, applications, GW indices
+    00 02 71 63 00 00 00    physical mapping
+For 0063 expect result TLV 02 04 00 00 00 00 00 and mapping TLV
+    10 09 00 02 01 00 00 00 02 00 00 00    pair 12
+    10 09 00 02 02 00 00 00 01 00 00 00    pair 21
+Only a two-entry permutation passes this parser. If result succeeds but pair
+is 0, capture only the mapping TLV length/count and physical indices. If
+0063 returns 1/71, use fresh 0047 physical entries (present, active, logical
+number) together with 002f. Unknown pair 0 never authorizes a switch.
+Mode 1 caps 0 now means unqueried. Step 6 means both reads parsed. Step 91
+can still include useful card results. No second call after transport timeout.
+
+Do not infer write support from a working read or send 0062 automatically.
+Modes 2 and 3 retain the old write guards and will stop on the observed
+001e rejection. If 0063 works, the next separate experiment could allow one
+explicitly requested 0062 with both cards READY, data off, recovery available
+and before/after 0063, 0047 and 002f verification. A pair of 12 is normal
+for the native Settings experiment. Keep these tests separate.
+
+B. Native Settings integration
+
+Use the Preferences process first. CTCellularPlanManager and PSUICellular*
+are private interfaces. Apple's public CTCellularPlanProvisioning handles
+carrier-authorized provisioning. It has no API to publish arbitrary local
+plans into Settings. In-process cache hooks can supply a view model even
+when daemon IPC fails, provided this build actually calls those methods.
+They cannot implement profile installation, deletion, activation or general
+system-wide eSIM support. Keep those actions unavailable.
+https://developer.apple.com/documentation/coretelephony/ctcellularplanprovisioning
+
+The attached cellular-dualui7.m.patch is a pass-through trace. It installs
+only in Preferences, checks method encodings, calls the original methods
+and returns their results unchanged. It logs plantrace selectors, ABI,
+collection counts, first object class and context resolution success.
+No new hook prints an ICCID, EID, UUID, phone number or object description.
+Existing diagnostics elsewhere can include identifiers. Redact before sharing.
+
+Open Cellular twice after restarting Preferences. Capture plantrace from
+process launch. Check whether PSUICellularPlanListGroup.specifiers calls
+PSUICellularPlanManagerCache planItems, embeddedPlanItems, hasSubscriptions
+and subscriptionContextForPlanItem:cachedSubscriptionContexts:. If the list
+is never built, trace the controller's inclusion condition first. If the
+cache returns populated items but resolution fails, fix the UUID join first.
+If the cache stays empty, implement a fallback there. Leave sharedManager,
+_fetchPlanItemsIfNeeded, asynchronous completion paths and CTXPC hooks
+intact until traces establish a need. Preserve real results and deduplicate
+by verified ICCID and context UUID. Return consistent snapshots from all
+getters. Avoid calling one hooked getter from another.
+
+Critical identity issue in uim_slot_status around line 7619
+The existing cellular_iccid takes the first active card with nonempty ICCID.
+On pair 12 that can be MegaFon. cellular_eid identifies the chip and cannot
+replace a profile ICCID. Both isEUICC flags were zero and EID was unreadable.
+YOTA registration and the app count alone cannot prove embedded status.
+Capture both ICCIDs from 0047 TLV 10 separately by physical entry, using
+the logical byte at offset 8, length at 9 and BCD starting at 10. Validate
+bounds, card 2, state 1, distinct logical indices, clear stale entries on
+removal/remap and preserve sysctl_cellular_ident access restrictions. Verify
+which profile is embedded against known device configuration. Do not change
+the existing APN lookup's ICCID as part of this test.
+
+For layout A use the_context.uuid for MegaFon and second_context().uuid for
+YOTA. Require distinct NSUUIDs. Reuse those context instances and the same
+item instances for all cache getters. A verified YOTA item belongs in both
+arrays, physical in planItems only. Resolve synthetic items by UUID to the
+matching cached context, delegate unrelated items to the original. Match
+the actual return collection type. Invalidate on mapping/profile changes.
+Keep labels Primary and Secondary separate from embedded identity. On pair
+21 YOTA moves to the first context. Do not hard-code second = embedded.
+
+Prefer the exact initWithIccid:uuid:name:phoneNumber:cachedPhoneNumber:label:
+...settingsMode: initializer only if its runtime signature and consumers
+permit a standalone item. Use the profile ICCID, context UUID, verified
+carrier display name, nil unknown phone numbers if nullable and context
+label. If consumers require item.plan, obtain a valid CTCellularPlan via
+the profile/subscription path first. A nil plan can break detail navigation.
+Do not guess type, settingsMode, status or isSelectedOverride. Selector
+strings omit arguments and cannot establish enum semantics or nullability.
+Capture the complete initializer and encoding plus a reference item or
+call-site evidence for those values. An ABI dump alone cannot supply enum
+meanings. isActiveDataPlan needs actual data-selection evidence. NAS
+registration does not imply it. Keep selection disabled where supported
+until a real operation exists. Avoid changing default voice/data flags.
+
+Mode 1 suppresses ordinary secondary provisioning. For a representative
+two-line UI test use the known working layout A with modem_map and
+modem_sim_slot absent. Confirm both registrations first. Keep custom rows
+until native rows and their identities are verified, then prevent duplicates.
+The trace intentionally creates no synthetic plan. A wrong private initializer
+or mismatched context risks crashing Settings or targeting the wrong line.
+
+Validation here covered patch application and 15 sanitized C simulations.
+XNU, Objective-C compilation, actual mappings and native UI require the phone
+build environment. Return redacted map and plantrace lines for the next step.

@@ -1,0 +1,85 @@
+--- a/patches-arena-2026-12-31/dual19/cellular-dualui7.m
++++ b/patches-arena-2026-12-31/dual19/cellular-dualui7.m
+@@ -1909,10 +1909,82 @@
+ 	}
+ }
+ 
++/* Preferences only. Observe native objects without logging subscriber data. */
++static id (*hk_items)(id,SEL), (*hk_embedded)(id,SEL), (*hk_specs)(id,SEL);
++static id (*hk_resolve)(id,SEL,id,id);
++static BOOL (*hk_has)(id,SEL);
++
++static id hk_list(id obj, SEL cmd)
++{
++	id (*original)(id, SEL) = sel_isEqual(cmd, sel_registerName("planItems")) ? hk_items :
++	    sel_isEqual(cmd, sel_registerName("embeddedPlanItems")) ? hk_embedded : hk_specs;
++	id value = original(obj, cmd);
++	static unsigned seen;
++	if (__atomic_fetch_add(&seen, 1, __ATOMIC_RELAXED) < 60) {
++		NSArray *a = [value isKindOfClass:[NSArray class]] ? value : nil;
++		say("plantrace %s %s count=%lu first=%s", sel_getName(cmd),
++		    value ? object_getClassName(value) : "nil", (unsigned long)a.count,
++		    a.count ? object_getClassName([a objectAtIndex:0]) : "-");
++	}
++	return value;
++}
++
++static BOOL hk_subscriptions(id obj, SEL cmd)
++{
++	BOOL answer = hk_has(obj, cmd);
++	static unsigned seen;
++	if (__atomic_fetch_add(&seen, 1, __ATOMIC_RELAXED) < 12)
++		say("plantrace hasSubscriptions=%d", (int)answer);
++	return answer;
++}
++
++static id hk_context(id obj, SEL cmd, id item, id contexts)
++{
++	id answer = hk_resolve(obj, cmd, item, contexts);
++	static unsigned seen;
++	if (__atomic_fetch_add(&seen, 1, __ATOMIC_RELAXED) < 12)
++		say("plantrace resolver item=%s contexts=%s resolved=%d",
++		    item ? object_getClassName(item) : "-", contexts ? object_getClassName(contexts) : "-", answer != nil);
++	return answer;
++}
++
++static void hk_plan_hooks(void)
++{
++	if (strcmp(getprogname(), "Preferences") != 0) return;
++	static const char *const classes[] = { "CTCellularPlanItem", "CTCellularPlan",
++	    "CTCellularPlanManager", "PSUICellularPlanManagerCache", "PSUICellularPlanListGroup" };
++	static unsigned installed;
++	for (unsigned i = 0; i < sizeof(classes)/sizeof(classes[0]); i++) {
++		Class c = objc_getClass(classes[i]);
++		if (!c || (__atomic_fetch_or(&installed, 1u << i, __ATOMIC_RELAXED) & (1u << i))) continue;
++		unsigned count = 0;
++		Method *methods = class_copyMethodList(c, &count);
++		for (unsigned j = 0; j < count; j++) {
++			const char *s = sel_getName(method_getName(methods[j]));
++			const char *t = method_getTypeEncoding(methods[j]);
++			if (!t) continue;
++			if (i < 2 || strstr(s, "Plan") || strstr(s, "plan") || !strcmp(s,"hasSubscriptions") || !strcmp(s,"specifiers")) {
++				say("plantrace %s %s", classes[i], s);
++				say("plantrace ABI %s", t);
++			}
++			if (i == 3) {
++				if (!strcmp(s,"planItems")) hook_one(c,s,"@16@0:8",(IMP)hk_list,(IMP *)&hk_items);
++				if (!strcmp(s,"embeddedPlanItems")) hook_one(c,s,"@16@0:8",(IMP)hk_list,(IMP *)&hk_embedded);
++				if (!strcmp(s,"hasSubscriptions")) hook_one(c,s,"B16@0:8",(IMP)hk_subscriptions,(IMP *)&hk_has);
++				if (!strcmp(s,"subscriptionContextForPlanItem:cachedSubscriptionContexts:"))
++					hook_one(c,s,"@32@0:8@16@24",(IMP)hk_context,(IMP *)&hk_resolve);
++			}
++			if (i == 4 && !strcmp(s,"specifiers")) hook_one(c,s,"@16@0:8",(IMP)hk_list,(IMP *)&hk_specs);
++		}
++		free(methods);
++	}
++}
++
+ static void
+ try_hooks(void)
+ {
+ 	Class cls;
++	hk_plan_hooks();
+ 
+ 	if (!done_detail && objc_getClass("PSCellularDataSettingsDetail") != Nil && objc_getClass("PSHotspotModeSettingsDetail") != Nil) {
+ 		Class cell = object_getClass(objc_getClass("PSCellularDataSettingsDetail"));

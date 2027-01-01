@@ -1,0 +1,35 @@
+--- a/patches-arena-2026-12-31/dual19/mpss-dual19.c
++++ b/patches-arena-2026-12-31/dual19/mpss-dual19.c
+@@ -7805,7 +7805,7 @@
+ 			const uint8_t *r = qmi_tlv(map_reply, map_size, 2, &n);
+ 			if (!r || n != 4) return false;
+ 			unsigned result = r[0] + 256u*r[1], error = r[2] + 256u*r[3];
+-			tell("mpss: map: txn 71%02x msg %04x result %u/%u\n", map_seq, id, result, error);
++			tell("mpss: map: txn 71%02x msg %04x result %u/%u (error 0x%04x)\n", map_seq, id, result, error, error);
+ 			if (id == 0x38 && body[3] == 2) {
+ 				prov2_result = result;
+ 				prov2_error = error;
+@@ -7880,6 +7880,15 @@
+ 	bool sent[2] = { false, false };
+ 	map_node = uim_node;
+ 	map_port = uim_port_number;
++	if (mode == 1) {
++		/* Prefer the known read, then try the optional mapping query.
++		 * Never reuse the reply buffer following a transport timeout. */
++		bool cards = map_cards(c);
++		if (__atomic_load_n(&map_pending, __ATOMIC_ACQUIRE)) return false;
++		unsigned pair = map_read();
++		tell("mpss: map: inspect cards=%u pair=%u capabilities unqueried\n", (unsigned)cards, pair);
++		return cards && pair != 0;
++	}
+ 	if (!map_call(0x1e, NULL, 0)) return false;
+ 	const uint8_t *v = qmi_tlv(map_reply, map_size, 0x10, &n);
+ 	if (!v || n < 15 || 2u + v[0] + 256u*v[1] != n) return false;
+@@ -7889,7 +7898,6 @@
+ 	unsigned caps = v[14], sessions = v[9];
+ 	unsigned initial = map_read();
+ 	if (!initial || !map_cards(c)) return false;
+-	if (mode == 1) return true;
+ 	if (mode == 4) return initial == 21 && c[0].apps == 3 && c[1].apps == 2 &&
+ 	    !c[0].gw && c[1].gw == 0x100 && c[0].state == 7 && c[1].state == 7;
+ 	if (mode > 3 || !option("modem_data_off") || option("modem_sim_slot") || !(sessions&1)) return false;
