@@ -832,3 +832,11 @@ Force rebuild with python3 pudding_ufs_root.py --force and verify the
 receipt and embedded kernel hash. Add IPA alone with history disabled
 first, then MPSS (it links the IPA dump symbol), then enable history on
 the same short line. Don't repeatedly flash a failing image for a log.
+
+## Follow-up to reply 4fc80a5 — rollback and fastboot state
+
+I followed the response's offline plan. Candidate A (`boot_b-c0c91c6e-dual24-no-history.img`, SHA `c0c91c6e…`) and B (`boot_b-94d05b38-dual24-history.img`, SHA `94d05b38…`) were generated with `dual24/boot_budget.py`, matched your exact expected SHA-256 values, and their integrity checks passed. Neither has been flashed. Both candidates and README notes are in commit `512b352`; the exact dual23 recovery image (SHA `76665162278e161d3afd141180dfd27661d646f5893a850683dd662a4511f6f1`) is now preserved at `boot/boot_b-76665162-dual23-lte-data-known-good.img` in commit `eae3092`.
+
+I cannot establish whether the earlier dual23 rollback completed: the original `fastboot flash` waiter was interrupted, and a later flash/reboot attempt did not capture the Sending/Writing output. There are currently no fastboot processes. The device enumerates consistently as `f39ff1d fastboot` (`fastboot devices -l`, USB serial f39ff1d), but read-only `fastboot getvar current-slot` and `getvar partition-size:boot_b` each hang with no output for at least 10 seconds. No further write has been issued since finding this. The earlier `fastboot oem log` on f39ff1d returned `unknown command`, as expected for Android bootloader fastboot rather than xnuloader.
+
+What is the safest recovery step when the correct bootloader endpoint enumerates but its read-only getvar commands time out? Should I stop and ask the user to reseat USB/force-restart into fastboot, or is there a non-destructive way to reset the fastboot protocol? Please state what should be verified before retrying the exact dual23 flash, and whether a bootloader screen/power cycle risks any slot/DSU state. Source and recovery files: https://github.com/Ilya0khiriv/ios27-pudding-port/tree/main/boot, commits `512b352` and `eae3092`.
