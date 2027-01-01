@@ -74,9 +74,9 @@ Flashed build: **boot_b sha `fc8a38390177ff59543f3bd100ed220c75b0cf831075c156aa4
 
 ## 3. What is IN FLIGHT — the user asked to SWITCH: eSIM as PRIMARY
 
-At ~23:30 the user said: **"now switch primary and secondary! i need to use e sim as primary"**.
+**2027-01-01: dual18 (UIM Switch Slot 0x0046) was built but abandoned** — after the 0x0046 switch the card status reports SLOT 2 ABSENT, so the physical SIM could never be provisioned as the secondary GW. ChatGPT (commit `7ce4e4c`, files in `patches-arena-2026-12-31/dual19/`, summary `hand_to_local.txt`) recommends **UIM Switch Slot Extended 0x0062 + readback 0x0063** (map both logical slots in one request) — that is what is now uploaded and building (see §0.1).
 
-Plan chosen (mirrors the earlier working "eSIM alone" path): boot with `modem_sim_slot=2` so UIM Switch Slot `0x0046` points logical slot 1 at physical slot 2 (the eUICC) — after the switch `primary_gw` is `0xffff`, the kernel sends `0x0038` session type 0 (primary GW) for logical slot 1 (the eUICC USIM AID) → eSIM becomes the primary; then `0x0038` session type 2 (secondary GW) for logical slot 2 → the physical SIM becomes secondary.
+Original dual18 plan (kept for reference): boot with `modem_sim_slot=2` so UIM Switch Slot `0x0046` points logical slot 1 at physical slot 2 (the eUICC) — after the switch `primary_gw` is `0xffff`, the kernel sends `0x0038` session type 0 (primary GW) for logical slot 1 (the eUICC USIM AID) → eSIM becomes the primary; then `0x0038` session type 2 (secondary GW) for logical slot 2 → the physical SIM becomes secondary.
 
 Changes made just before the handoff (in `/private/tmp/mpss-dual18.c` and committed as `patches-arena-2026-12-31/mpss-dual18-2026-12-31.c`):
 1. mpss.c (`mpss-dual17.c` → `mpss-dual18.c`): removed the `want == 0` gates that blocked the secondary path when `modem_sim_slot=2`:
