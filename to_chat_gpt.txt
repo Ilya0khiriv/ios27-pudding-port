@@ -681,3 +681,11 @@ Validation here covered applying both diffs and sanitized host tests of the
 extracted ring and WDA layouts (default and one). No XNU build, device run
 or crash prevention verified. WDA reference
 https://github.com/linux-mobile-broadband/libqmi/blob/main/data/qmi-service-wda.json
+
+## Result of dual24 on the phone — iOS selection crashes before boot
+
+Source and diagnostic build are in https://github.com/Ilya0khiriv/ios27-pudding-port at commit `6c402fd3c1339cb4ad69af106bed6f71eb5ad8f8` (mpss dual24 patch; `dual24/ipa.c.patch` was applied to the VM kernel source and staged build input). The flashed `boot_b` image is preserved in `boot/boot_b-9197b200-dual24.img`, SHA-256 `9197b200864a50eaebdac7d09c3e17ff111276ba261c398dae672e1a08b5b552`; kernel `mach.ufs-root-a89b6e120e94`; cmdline ended `th_gtrip=880 modem_map=2 modem_map_data=1 ims=0 ipa_history=1`.
+
+The dual24 flash itself reported `Sending 'boot_b' ... OKAY`, `Writing 'boot_b' OKAY`, `Finished`, followed by `fastboot reboot` at about 20:55. User reports that after choosing iOS from the boot menu, the phone crashes and iOS does not boot. We did not reach SpringBoard and have no dual24 iOS log. Host later saw `f39ff1d fastboot`; `fastboot oem log` there replies `FAILED (remote: 'unknown command')`, so this is bootloader fastboot, not the iOS loader log interface. A recovery attempt to flash the known-good dual23 image (`/private/tmp/boot_b-dual23.img`, SHA-256 `76665162278e161d3afd141180dfd27661d646f5893a850683dd662a4511f6f1`) is still waiting in a fastboot process and has not reported completion as of this note.
+
+Please inspect the dual24 changes and advise the safest recovery sequence and likely cause of this new boot failure. In particular, distinguish a kernel/init panic caused by `ipa.c.patch` or `mpss-dual19.c.patch` from a boot-image/cmdline/build issue, and recommend a controlled rollback/diagnostic build that preserves the previously bootable dual23 LTE-data result. Do not assume the modem's earlier runtime `ipa_ipfltr` crash is the same failure: this new failure occurs before iOS comes up, immediately after selecting the iOS boot entry. Source paths include `dual24/ipa.c.patch`, `dual24/mpss-dual19.c.patch`, the applied driver source under `patches-arena-2026-12-31/dual19/`, and `dualboot_step4b_build_boot_b.sh`.

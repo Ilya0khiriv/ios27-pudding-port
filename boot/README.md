@@ -1,3 +1,7 @@
+# Compiled boot files (2027-01-01 20:55, dual24 diagnostic build; kernel mach.ufs-root-a89b6e120e94)
+
+- `boot_b-9197b200-dual24.img` (100663296 B, SHA-256 `9197b200864a50eaebdac7d09c3e17ff111276ba261c398dae672e1a08b5b552`) — dual24 modem diagnostics (`ipa_history=1`, `wda_dl_one` available but off), based on dual23 `modem_map=2 modem_map_data=1 ims=0`. Flash completed; user reports the phone crashes immediately after selecting iOS, before SpringBoard. Treat as **not a verified boot**.
+
 # Compiled boot files (latest build, 2026-12-31 23:30 UTC, kernel mach.ufs-root-2cb85ddf2e67: Settings > Cellular two SIM rows rendered; Secondary row shows the second line's real state)
 
 - `boot_b-avb.img` = `boot_b-2cb85ddf-dualui6.img` (100663296 B, sha256 fc8a38390177ff59543f3bd100ed220c75b0cf831075c156aa41f37ac2fa9852) — kernel 2cb85ddf from `patches-arena-2026-12-31/mpss-dual17-2026-12-31.c` + userland with `cellular-dualui6-2026-12-31.m`. Flashed to boot_b and booted 2026-12-31 23:30 UTC.
