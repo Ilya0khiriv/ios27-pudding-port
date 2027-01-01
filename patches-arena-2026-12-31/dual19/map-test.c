@@ -78,7 +78,7 @@ static bool map_call(unsigned id, const uint8_t *body, unsigned len)
 			const uint8_t *r = qmi_tlv(map_reply, map_size, 2, &n);
 			if (!r || n != 4) return false;
 			unsigned result = r[0] + 256u*r[1], error = r[2] + 256u*r[3];
-			tell("mpss: map: txn 71%02x msg %04x result %u/%u\n", map_seq, id, result, error);
+			tell("mpss: map: txn 71%02x msg %04x result %u/%u (error 0x%04x)\n", map_seq, id, result, error, error);
 			if (id == 0x38 && body[3] == 2) {
 				prov2_result = result;
 				prov2_error = error;
@@ -153,6 +153,15 @@ static bool map_run(unsigned mode)
 	bool sent[2] = { false, false };
 	map_node = uim_node;
 	map_port = uim_port_number;
+	if (mode == 1) {
+		/* Prefer the known read, then try the optional mapping query.
+		 * Never reuse the reply buffer following a transport timeout. */
+		bool cards = map_cards(c);
+		if (__atomic_load_n(&map_pending, __ATOMIC_ACQUIRE)) return false;
+		unsigned pair = map_read();
+		tell("mpss: map: inspect cards=%u pair=%u capabilities unqueried\n", (unsigned)cards, pair);
+		return cards && pair != 0;
+	}
 	if (!map_call(0x1e, NULL, 0)) return false;
 	const uint8_t *v = qmi_tlv(map_reply, map_size, 0x10, &n);
 	if (!v || n < 15 || 2u + v[0] + 256u*v[1] != n) return false;
@@ -162,7 +171,6 @@ static bool map_run(unsigned mode)
 	unsigned caps = v[14], sessions = v[9];
 	unsigned initial = map_read();
 	if (!initial || !map_cards(c)) return false;
-	if (mode == 1) return true;
 	if (mode == 4) return initial == 21 && c[0].apps == 3 && c[1].apps == 2 &&
 	    !c[0].gw && c[1].gw == 0x100 && c[0].state == 7 && c[1].state == 7;
 	if (mode > 3 || !option("modem_data_off") || option("modem_sim_slot") || !(sessions&1)) return false;
@@ -201,8 +209,8 @@ static int qrtr_send(unsigned p,unsigned node,unsigned port,const uint8_t*q,size
  uint8_t r[256]={2,q[1],q[2],q[3],0,0,0,2,4,0,0,0,0,0,16,0,0},*v=r+17;
  unsigned n=0;
  switch(q[3]){
- case 0x1e:n=15;v[0]=13;v[9]=1;v[14]=scenario==2?8:12;break;
- case 0x63:n=9;v[0]=2;v[1]=pair/10;v[5]=pair%10;break;
+ case 0x1e:assert(scenario!=0 && scenario!=13);if(scenario==14){r[10]=1;r[12]=71;break;}n=15;v[0]=13;v[9]=1;v[14]=scenario==2?8:12;break;
+ case 0x63:if(scenario==13){r[10]=1;r[12]=71;break;}n=9;v[0]=2;v[1]=pair/10;v[5]=pair%10;break;
  case 0x62:
  assert(++writes==1 && len==19 && q[7]==1 && q[8]==9 && q[10]==2 && q[11]+q[15]==3);
  if(scenario==3){r[10]=r[12]=1;break;}
@@ -238,15 +246,16 @@ static int qrtr_send(unsigned p,unsigned node,unsigned port,const uint8_t*q,size
 }
 int main(void){
  assert(map_mode()==0);
- for(scenario=0;scenario<13;scenario++){
+ for(scenario=0;scenario<15;scenario++){
  map_pending=map_seq=changes=writes=0;
  pair=scenario>=10?21:12;gw[0]=0;gw[1]=scenario>=10?256:65535;
- unsigned mode=scenario==0?1:scenario==10?3:scenario==12?4:2;
+ unsigned mode=(scenario==0 || scenario==13)?1:scenario==10?3:scenario==12?4:2;
  bool ok=map_run(mode);
- assert(ok==(scenario<2 || scenario>=10));
+ assert(ok==(scenario<2 || (scenario>=10 && scenario<=12)));
+ if(mode==1)assert(map_seq==2 && map_reply[3]==0x63);
  assert(writes==(scenario==1 || (scenario>=3 && scenario<=6) || scenario==8 || scenario==10));
  assert(changes==(scenario==1 || scenario==10?2:scenario==8?1:0));
  if(ok && mode!=1) assert(pair==(mode==3?12:21) && gw[0]==0 && gw[1]==256);
  }
- puts("13 scenarios passed");
+ puts("15 scenarios passed");
 }
