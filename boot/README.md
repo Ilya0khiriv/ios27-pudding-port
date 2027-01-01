@@ -1,3 +1,10 @@
+# Dual24 offline budget variants (generated 2027-01-01; NOT yet flashed or device-tested)
+
+Both images are integrity-checked repacks of `boot_b-9197b200-dual24.img` by `dual24/boot_budget.py`; kernel, ramdisk, EFI loader and resident are unchanged. The measured historical loader prefix is 82 bytes; EFI limit is 607 bytes.
+
+- `boot_b-c0c91c6e-dual24-no-history.img` (100663296 B, SHA-256 `c0c91c6ec9dc2634246a279df081c09b8613b181c1aaba6039bf0344ae1b5b63`) — only removes `ipa_history=1`; packed line 512 + 82 = 594 bytes. First controlled dual24 candidate, pending confirmation of dual23 recovery.
+- `boot_b-94d05b38-dual24-history.img` (100663296 B, SHA-256 `94d05b386463de3bb031ec7debda55e24b4e68d1ad218cced4578485b187cda3`) — retains `ipa_history=1`, removes `wallpaper_raster=0`; packed line 507 + 82 = 589 bytes. Try only after candidate above is tested.
+
 # Compiled boot files (2027-01-01 20:55, dual24 diagnostic build; kernel mach.ufs-root-a89b6e120e94)
 
 - `boot_b-9197b200-dual24.img` (100663296 B, SHA-256 `9197b200864a50eaebdac7d09c3e17ff111276ba261c398dae672e1a08b5b552`) — dual24 modem diagnostics (`ipa_history=1`, `wda_dl_one` available but off), based on dual23 `modem_map=2 modem_map_data=1 ims=0`. Flash completed; user reports the phone crashes immediately after selecting iOS, before SpringBoard. Treat as **not a verified boot**.
