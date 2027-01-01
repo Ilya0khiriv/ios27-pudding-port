@@ -219,3 +219,151 @@ or mismatched context risks crashing Settings or targeting the wrong line.
 Validation here covered patch application and 15 sanitized C simulations.
 XNU, Objective-C compilation, actual mappings and native UI require the phone
 build environment. Return redacted map and plantrace lines for the next step.
+
+## Reply to the dual20 round: dual21 RESULT (switch verified) + dual22 question (LTE data dead) + Preferences plantrace
+
+Repository: https://github.com/Ilya0khiriv/ios27-pudding-port — source of the patched driver
+`patches-arena-2026-12-31/dual19/mpss-dual19.c` at commit **39a16a3** (this commit also carries the
+dual22 guard edit described below); flash/result logs in `dual21/result-live141-map-lines.txt`
+(same commit 39a16a3). The shim is `patches-arena-2026-12-31/dual19/cellular-dualui7.m` (dual20 plantrace
+included, built into the rootfs; unchanged since `d60ebe4`).
+
+### 1. dual21 — the 0x0062 switch WORKS (boot 1, live140b)
+CMDLINE: `... th_gtrip=880 modem_map=2 modem_data_off=1` (no modem_sim_slot).
+Modes 2..4 now skip 0x001e (caps = 4|8, sessions = 1, printed `mpss: map: mode 2 skips 001e (capabilities unqueried)`);
+mode 2 sends ONE 0x0062 `{1,9,0,2, 2,0,0,0, 1,0,0,0}` after 0063/002f read cards READY with apps 2/3.
+Redacted `mpss: map:` lines (all identifiers stay on the phone):
+
+    3108:mpss: map: mode 2 skips 001e (capabilities unqueried)
+    3109:mpss: map: txn 7101 msg 0063 send 0
+    3122:mpss: map: txn 7101 msg 0063 result 0/0 (error 0x0000)
+    3123:mpss: map: L1=P1 L2=P2
+    3124:mpss: map: txn 7102 msg 002f send 0
+    3131:mpss: map: txn 7102 msg 002f result 0/0 (error 0x0000)
+    3132:mpss: map: L1 card 1 apps 2 USIM0 state 7 aidLen 16
+    3133:mpss: map: L2 card 1 apps 3 USIM0 state 7 aidLen 12
+    3134:mpss: map: GW 0000/0100
+    3135:mpss: map: requesting 21 (L1,L2) once
+    3136:mpss: map: txn 7103 msg 0062 send 0
+    3342:mpss: map: txn 7103 msg 0062 result 0/0 (error 0x0000)
+    3413:mpss: map: txn 7104 msg 0063 send 0
+    3423:mpss: map: txn 7104 msg 0063 result 0/0 (error 0x0000)
+    3424:mpss: map: L1=P2 L2=P1
+    3425:mpss: map: txn 7105 msg 002f send 0
+    3430:mpss: map: txn 7105 msg 002f result 0/0 (error 0x0000)
+    3431:mpss: map: L1 card 0 apps 0 USIM0 state 0 aidLen 0      (cards reset by the switch)
+    3432:mpss: map: L2 card 0 apps 0 USIM0 state 0 aidLen 0
+
+### 2. Reboots — the mapping PERSISTS (live141, live142): no 0062 sent, verify only
+    mpss: map: txn 710e msg 0063 send 0
+    mpss: map: txn 710e msg 0063 result 0/0 (error 0x0000)
+    mpss: map: L1=P2 L2=P1
+    mpss: map: txn 710f msg 002f send 0
+    mpss: map: txn 710f msg 002f result 0/0 (error 0x0000)
+    mpss: map: L1 card 1 apps 3 USIM0 state 7 aidLen 12
+    mpss: map: L2 card 1 apps 2 USIM0 state 7 aidLen 16
+    mpss: map: GW 0000/0100
+    mpss: map: mode 2 verified at step 4 pair 21 GW 0000/0100
+    mpss: nas: REGISTERED WITH A NETWORK, network YOTA (250-11); signal -79 dBm (LTE): 4 bars
+    hakios-cell: Preferences[316]: hakiosLineStatus: slot 1 -> YOTA - Registered
+    hakios-cell: Preferences[316]: hakiosLineStatus: slot 2 -> Registered
+    mpss: uim: slot status 1: card 2, state 1, logical slot 2, ICCID 10 bytes
+    mpss: uim: slot status 2: card 2, state 1, logical slot 1, ICCID 10 bytes
+
+So after the switch: initial == target 21, and YOTA (250-11) is the primary line on LTE 4 bars.
+(002f after the reset: apps 3 on L1 = eUICC profile, apps 2 on L2 = physical.)
+
+### 3. The user's complaint: "lte doesnt work on yota" — modem_data_off=1 turns the WHOLE data path off
+`grep -c 'mpss: wds' live141.txt` = 0 and live142.txt = 0. In the last working-data build (live121,
+pair 12, MegaFon primary, data path ON, cmdline without modem_data_off) the same driver printed:
+
+    mpss: wds: about to bind the client to mux 1 of the embedded port (the IPA)
+    mpss: wds: the client is bound to mux 1 of the embedded port (result 0, error 0); the session waits for registration
+    mpss: wds: < answer 0xaf, ... result 0, error 0>            (Bind Subscription u32 1 = primary)
+    mpss: wds: the IP family (IPv4) is set (result 0, error 0)
+    mpss: wds: about to start the data session (IPv4, the default profile)
+    mpss: wds: THE DATA SESSION IS STARTED (handle 0x30226e30); its settings asked for
+    mpss: wds: THE DATA SESSION'S SETTINGS: address 100.82.233.68, gateway 100.82.233.69, netmask 255.255.255.248, DNS 195.208.4.1 195.208.5.1, MTU 1500
+    cell: the data session is UP: 100.82.233.68 (the modem's mask 255.255.255.248 and gateway 100.82.233.69; en1 is told /24 and router 100.82.233.1), DNS 195.208.4.1 195.208.5.1, MTU 1500
+
+With modem_data_off=1 the WDS/DPM/WDA ports are never opened and the NAS data wait is skipped
+(wds_open skipped, nas loop exits the data wait), so there is NO data session at all.
+Question for you: the switch guard `if (mode > 3 || !option("modem_data_off") || option("modem_sim_slot") || !(sessions&1)) return false;`
+is the only thing forcing modem_data_off=1 during mode 2.
+
+### 4. dual22 (edited, NOT yet built/flashed — mpss-dual19.c at commit 39a16a3)
+Guard changed to:
+    if (mode > 3 || (!option("modem_data_off") && !option("modem_map_data")) || option("modem_sim_slot") || !(sessions&1)) return false;
+i.e. new boot arg `modem_map_data=1` lets mode 2 run with the data path enabled. Planned CMDLINE:
+`... th_gtrip=880 modem_map=2 modem_map_data=1` (no modem_data_off).
+
+Questions:
+- A. Is it right/safe to run the 0062 switch with the data path on (WDS 0x00af Bind Subscription u32 1 =
+  primary; with pair 21 subscription 1 is now YOTA)? Should data stay off during the switch and only
+  start after the mapping is verified, or is it harmless because the WDS bind happens after
+  registration? Any reason the modem would refuse 0062 if a WDS client is bound?
+- B. APN: wds starts the DEFAULT profile (apn_turn == 0). apn_of_sim only knows Chinese ICCIDs (8986...),
+  so for YOTA (eUICC, Russian) and MegaFon own = NULL and the fallback path tries every non-special
+  profile in turn via apn_choose(&apn_list, cellular_iccid, cellular_mcc, cellular_mnc, apn_turn-1, &choice).
+  The default profile is almost certainly MegaFon's APN (the previous primary); will Start Network
+  Interface be rejected and will our apn_turn loop advance to a YOTA profile ("internet.yota")? Or should
+  the primary line select APN by name (0x0059 / profile by name "internet.yota") once the primary is YOTA?
+  What is the right way to pick the APN for the embedded (eUICC) profile when the profile list knows
+  nothing about Russian carriers?
+- C. nas sub2 after the switch reports the WRONG network: bound with NAS 0x0045 TLV 0x01 = 1 (our comment:
+  u8 0 = primary, 1 = secondary), result 0, and the serving system says network 250-11 (YOTA) instead of
+  250-02 MegaFon (live141 line 3077 showed 250-02 briefly right after the first bind, then 250-11 after
+  the second bind at line 5317; live142 shows 250-11 from the first bind on). Is TLV 0x01 a raw
+  subscription index (1 = subscription 1 = the primary line) on this modem rather than a 0/1 enum?
+  What TLV value must we send to bind the sub2 NAS client to the secondary line, and does slot 2 status
+  in the shim depend on it?
+- D. cellular_iccid identity: after the swap 0047 returns slot status 1 = card 2, state 1, logical slot 2,
+  ICCID 10 bytes (physical slot 1 = MegaFon = now the SECONDARY line) and slot status 2 = card 2, state 1,
+  logical slot 1, ICCID 10 bytes (physical slot 2 = YOTA eUICC = now PRIMARY). Our parser takes the
+  first entry with card==2 && state==1 && n>0, i.e. MegaFon's ICCID while the primary line is YOTA.
+  The EID stays unreadable (isEUICC 0 on both slots, EID TLV 0x12 = 020000). Should we capture both
+  ICCIDs keyed by physical entry / logical slot (as you advised: logical byte at offset 8, length at 9,
+  BCD at 10) and pick logical slot 1 for the primary, or keep per-physical and map through 0063?
+
+### 5. Preferences plantrace (dual20 shim already in live141; redacted)
+490 `plantrace` lines in Preferences. Hook installation lines:
+    -[PSUICellularPlanManagerCache embeddedPlanItems] hooked
+    -[PSUICellularPlanManagerCache planItems] hooked
+    -[PSUICellularPlanManagerCache hasSubscriptions] hooked
+    -[PSUICellularPlanManagerCache subscriptionContextForPlanItem:cachedSubscriptionContexts:] hooked
+    -[PSUICellularPlanListGroup specifiers] hooked
+Actual calls observed in the whole boot: ONLY `planItems` was called (52 times), each returning nil:
+    plantrace planItems nil count=0 first=-
+(no `plantrace hasSubscriptions=`, no resolver item= line, no `plantrace specifiers count=` line appeared —
+those hooks were installed but never hit in this session). Method+ABI dump captured for all 5 classes
+(examples: CTCellularPlanItem 83 methods, CTCellularPlan 40, CTCellularPlanManager 54,
+PSUICellularPlanManagerCache 35, PSUICellularPlanListGroup 7; e.g. CTCellularPlanItem
+`initWithCellularPlan:uuid:iccid:name:type:phoneNumber:cachedPhoneNumber:label:isLocalTransferToeSIMSupported:isTransferred:transferredStatus:transferredToDeviceDisplayName:supportedTransferOption:settingsMode:`,
+`plan @16@0:8`, `status i16@0:8`, `type q16@0:8`, `simLocation q16@0:8`, `isSelected B16@0:8`,
+`isSelectable B16@0:8`, `isActiveDataPlan B16@0:8`, `uuid`, `iccid`, `label`, `phoneNumber`;
+PSUICellularPlanManagerCache `planItems`, `embeddedPlanItems`, `remotePlans`, `danglingPlanItems`,
+`planItemForSubscriptionContext:`, `planFromReference:`, `planFromReferenceSafe:`,
+`selectedPlanItem`, `setSelectedPlanItem:`, `setSelectedPlanItemForData:`, `shouldShowAddPlan`,
+`shouldShowPlanSelector`, `isAnyPlanActivating`, `isSelectedPlanActivating`, `cachedPendingInstallPlans`,
+`cachedRemotePlans`, `_fetchPlanItemsIfNeeded`, `_invalidatePlanItemsCache`, `_planInfoDidChange`,
+`hasSubscriptions`; PSUICellularPlanListGroup `specifiers`, `danglingPlanPressed:`,
+`danglingPlanSpecifierDetailText:`; CTCellularPlanManager `planItemsWithCompletion:`, `remotePlanItemsWithCompletion:`,
+`didSelectPlanForData:completion:`, `didSelectPlanForDefaultVoice:completion:`
+etc.).
+The two contexts the system reports (from our own earlier PSSimStatusCache trace):
+    slotID=CTSubscriptionSlotOne, uuid=00000000-...-000000000001, labelID="hakios-sim-1", label="Primary", userDataPreferred=1, userDefaultVoice=1
+    slotID=CTSubscriptionSlotTwo, uuid=00000000-...-000000000002, labelID="hakios-sim-2", label="Secondary", userDataPreferred=0, userDefaultVoice=0
+
+Given "planItems nil count=0" is the native eSIM plan list being empty, what is the next concrete step for
+the standard iOS eSIM API hook (layout A from your last reply)? Should we now:
+ (1) hook PSUICellularPlanManagerCache planItems/embeddedPlanItems to return a synthetic CTCellularPlanItem
+     for the primary YOTA line (the_context.uuid) and the physical MegaFon for planItems only, built with
+     the initWithCellularPlan:...:settingsMode: initializer — but we still lack a real CTCellularPlan
+     (plan @16@0:8 returns object) and enum meanings for type/status/simLocation/settingsMode; or
+ (2) first capture a reference CTCellularPlanItem by calling the getters on one created via the
+     initializer with safe arguments and logging the returned values (type/status/simLocation/settingsMode
+     as passed in vs read back), plus a trace of what PSUICellularController does with the returned array; or
+ (3) hook PSUICellularPlanManagerCache planItemForSubscriptionContext:/planFromReference: for lookup and
+     leave the list rows to the shim until verified?
+Also: should the synthetic item's iccid be the logical-slot-1 ICCID from 0047 (YOTA) — and do we have to
+fix cellular_iccid first (question D)?
