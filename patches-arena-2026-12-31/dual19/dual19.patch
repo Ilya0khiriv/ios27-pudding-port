@@ -1,0 +1,314 @@
+--- a/patches-arena-2026-12-31/mpss-dual18-2026-12-31.c
++++ b/patches-arena-2026-12-31/mpss-dual18-2026-12-31.c
+@@ -6494,9 +6494,17 @@
+ static volatile int nas2_stage;	/* (12-31) the secondary GW readback, the 0x0038 result */
+ static volatile bool nas2_bound;
+ static volatile bool nas2_msgs_ok;
++static volatile unsigned map_caps, map_step, map_pair, map_primary = 0xffff;
+ void
+ hakios_cell_nas_summary(char *out, size_t size)
+ {
++	if (map_step) {
++		snprintf(out, size, "NAS reg %d net \"%s\" mapStep %u caps %x pair %u GW %04x/%04x cards %d prov2 sent %d result %u/%u nas2 bound %d bind %u/%u reg %d net \"%s\"",
++		    (int)cellular_registered, cellular_operator, map_step, map_caps, map_pair, map_primary, sim_secondary_gw,
++		    card_answers, prov2_sent, prov2_result, prov2_error, (int)nas2_bound, nas2_bind_result, nas2_bind_error,
++		    (int)cellular2_registered, cellular2_operator);
++		return;
++	}
+ 	snprintf(out, size, "NAS %s%s, %s %d dBm, %d bars, network \"%s\", %u changes, asked %u answered %u, data session %s; 5G on this "
+ 	    "cell %u, kept from it %u (255: not told); SIM %s%s; probe late %d, card answers %d, prov2 %d, prov2 sent %d, prov2 result %u/%u, secGW 0x%04x, nas2 bound %d, stage %d, bind %u/%u, msgsOK %d",
+ 	    nas_opened ? "" : "(closed) ", nas.connected ? (cellular_registered ? "registered" : "NOT REGISTERED") : "NOT THERE",
+@@ -7755,6 +7763,165 @@
+ 	}
+ }
+ 
++/* modem_map=1 inspect, 2 request [2,1], 3 restore [1,2], 4 verify [2,1] with data allowed.
++ * Only sim_probe's thread waits. QRTR RX publishes one correlated reply. */
++static unsigned map_pending, map_seq, map_node, map_port;
++static uint8_t map_reply[HAKIOS_QRTR_MAX];
++static size_t map_size;
++static unsigned map_mode(void)
++{
++	uint32_t n = 0;
++	PE_parse_boot_argn("modem_map", &n, sizeof(n));
++	return n;
++}
++
++static void map_rx(uint32_t node, uint32_t port, const uint8_t *m, size_t n)
++{
++	if (n < 7 || n > sizeof(map_reply) || m[0] != 2 || m[2] != 0x71 ||
++	    m[4] || n != 7u + m[5] + 256u * m[6]) return;
++	unsigned key = m[1] + 256u * m[3];
++	if (__atomic_load_n(&map_pending, __ATOMIC_ACQUIRE) != key ||
++	    node != map_node || port != map_port ||
++	    !__atomic_compare_exchange_n(&map_pending, &key, ~0u, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return;
++	memcpy(map_reply, m, n);
++	map_size = n;
++	__atomic_store_n(&map_pending, 0, __ATOMIC_RELEASE);
++}
++
++static bool map_call(unsigned id, const uint8_t *body, unsigned len)
++{
++	uint8_t q[64] = { 0, 0, 0x71, (uint8_t)id, 0, (uint8_t)len, 0 };
++	if (!uim_port || !map_port || uim_node != map_node || uim_port_number != map_port ||
++	    len > sizeof(q) - 7 || map_seq >= 255) return false;
++	q[1] = (uint8_t)++map_seq;
++	if (len) memcpy(q + 7, body, len);
++	__atomic_store_n(&map_pending, map_seq + 256u * id, __ATOMIC_RELEASE);
++	int rc = qrtr_send(uim_port, map_node, map_port, q, 7 + len);
++	tell("mpss: map: txn 71%02x msg %04x send %d\n", map_seq, id, rc);
++	if (rc) return false;
++	for (unsigned i = 0; i < 100; i++) {
++		if (!__atomic_load_n(&map_pending, __ATOMIC_ACQUIRE)) {
++			uint16_t n = 0;
++			const uint8_t *r = qmi_tlv(map_reply, map_size, 2, &n);
++			if (!r || n != 4) return false;
++			unsigned result = r[0] + 256u*r[1], error = r[2] + 256u*r[3];
++			tell("mpss: map: txn 71%02x msg %04x result %u/%u\n", map_seq, id, result, error);
++			if (id == 0x38 && body[3] == 2) {
++				prov2_result = result;
++				prov2_error = error;
++			}
++			return !result && !error;
++		}
++		sleep_ms(50);
++	}
++	tell("mpss: map: timeout, state unknown; no retry of writes\n");
++	return false;
++}
++
++static unsigned map_read(void)
++{
++	uint16_t n = 0;
++	if (!map_call(0x63, NULL, 0)) return 0;
++	const uint8_t *v = qmi_tlv(map_reply, map_size, 0x10, &n);
++	if (!v || n != 9 || v[0] != 2) return 0;
++	if (v[4] || v[8]) return 0;
++	uint32_t a = le32(v+1), b = le32(v+5);
++	tell("mpss: map: L1=P%u L2=P%u\n", a, b);
++	map_pair = a == 1 && b == 2 ? 12 : a == 2 && b == 1 ? 21 : 0;
++	return map_pair;
++}
++
++struct map_card {
++	unsigned gw, apps, state, len;
++	uint8_t aid[32];
++};
++
++static bool map_cards(struct map_card *c)
++{
++	uint16_t n = 0;
++	if (!map_call(0x2f, NULL, 0)) return false;
++	const uint8_t *v = qmi_tlv(map_reply, map_size, 0x10, &n);
++	if (!v || n < 9 || v[8] != 2) return false;
++	card_answers++;
++	memset(c, 0, 2 * sizeof(*c));
++	unsigned at = 9;
++	for (unsigned i = 0; i < 2; i++) {
++		if (at + 6 > n) return false;
++		c[i].gw = v[i*4] + 256u*v[i*4+1];
++		unsigned card = v[at], apps = v[at+5];
++		c[i].apps = apps;
++		at += 6;
++		for (unsigned j = 0; j < apps; j++) {
++			if (at + 14 > n) return false;
++			unsigned len = v[at+6];
++			if (at + 14 + len > n) return false;
++			if (card == 1 && !j && v[at] == 2 && len && len <= sizeof(c[i].aid)) {
++				c[i].state = v[at+1];
++				c[i].len = len;
++				memcpy(c[i].aid, v+at+7, len);
++			}
++			at += 14 + len;
++		}
++		tell("mpss: map: L%u card %u apps %u USIM0 state %u aidLen %u\n",
++		    i+1, card, apps, c[i].state, c[i].len);
++	}
++	if (at != n) return false;
++	map_primary = c[0].gw;
++	sim_secondary_gw = c[1].gw;
++	tell("mpss: map: GW %04x/%04x\n", c[0].gw, c[1].gw);
++	return true;
++}
++
++static bool map_run(unsigned mode)
++{
++	struct map_card c[2];
++	uint16_t n = 0;
++	unsigned target = mode == 2 ? 21 : 12;
++	bool sent[2] = { false, false };
++	map_node = uim_node;
++	map_port = uim_port_number;
++	if (!map_call(0x1e, NULL, 0)) return false;
++	const uint8_t *v = qmi_tlv(map_reply, map_size, 0x10, &n);
++	if (!v || n < 15 || 2u + v[0] + 256u*v[1] != n) return false;
++	tell("mpss: map: supported 62=%u 63=%u 38=%u\n", (v[14]>>2)&1, (v[14]>>3)&1, v[9]&1);
++	map_caps = v[14] & 12;
++	if (!(v[14]&8)) return false;
++	unsigned caps = v[14], sessions = v[9];
++	unsigned initial = map_read();
++	if (!initial || !map_cards(c)) return false;
++	if (mode == 1) return true;
++	if (mode == 4) return initial == 21 && c[0].apps == 3 && c[1].apps == 2 &&
++	    !c[0].gw && c[1].gw == 0x100 && c[0].state == 7 && c[1].state == 7;
++	if (mode > 3 || !option("modem_data_off") || option("modem_sim_slot") || !(sessions&1)) return false;
++	if (initial != target) {
++		uint8_t req[] = { 1,9,0,2, (uint8_t)(target/10),0,0,0, (uint8_t)(target%10),0,0,0 };
++		if (!(caps&4) || c[0].state != 7 || c[1].state != 7 ||
++		    c[0].apps != initial/10+1 || c[1].apps != initial%10+1) return false;
++		map_step = 2;
++		tell("mpss: map: requesting %u (L1,L2) once\n", target);
++		if (!map_call(0x62, req, sizeof(req))) return false;
++	}
++	for (unsigned k = 0; k < 16; k++) {
++		sleep_ms(1000);
++		unsigned pair = map_read();
++		if (!pair || !map_cards(c)) return false;
++		if (pair != target || c[0].apps != target/10+1 || c[1].apps != target%10+1) continue;
++		if ((c[0].gw != 0xffff && c[0].gw != 0) || (c[1].gw != 0xffff && c[1].gw != 0x100)) return false;
++		if ((c[0].state != 1 && c[0].state != 7) || (c[1].state != 1 && c[1].state != 7)) continue;
++		if (!c[0].gw && c[1].gw == 0x100 && c[0].state == 7 && c[1].state == 7) return true;
++		unsigned i = c[0].gw == 0xffff ? 0 : 1;
++		if (sent[i] || c[i].gw != 0xffff || (i && c[0].state != 7)) continue;
++		uint8_t req[42] = { 1,2,0,(uint8_t)(2*i),1, 0x10,(uint8_t)(2+c[i].len),0,(uint8_t)(1+i),(uint8_t)c[i].len };
++		memcpy(req+10, c[i].aid, c[i].len);
++		sent[i] = true;
++		map_step = 3+i;
++		if (i) prov2_sent++;
++		tell("mpss: map: activate session %u L%u USIM0 aidLen %u\n", 2*i, i+1, c[i].len);
++		if (!map_call(0x38, req, 10+c[i].len)) return false;
++	}
++	return false;
++}
++
+ static void
+ uim_receive(__unused void *context, __unused uint32_t node, __unused uint32_t port, const void *data, size_t length)
+ {
+@@ -7762,6 +7929,14 @@
+ 	uint16_t size = 0;
+ 	const uint8_t *v;
+ 
++	if (map_mode()) {
++		if (length >= 7 && m[2] == 0x71) {
++			map_rx(node, port, m, length);
++			return;
++		}
++		/* Do not let stale polls trigger legacy provisioning or switching. */
++		if (length < 7 || (m[3] | m[4] << 8) != UIM_GET_SLOT_STATUS) return;
++	}
+ 	if (length < 7) {
+ 		return;
+ 	}
+@@ -8041,7 +8216,9 @@
+ 		}
+ 	}
+ 	cellular2_registered = registration == 1;
+-	if (name[0] != 0) {
++	if (map_mode() && registration != 1) {
++		cellular2_operator[0] = 0;
++	} else if (name[0] != 0) {
+ 		strlcpy(cellular2_operator, name, sizeof(cellular2_operator));
+ 	}
+ 	tell("mpss: nas sub2: SERVING SYSTEM: registration %u (1 registered), CS %u, PS %u, selected network %u, network %u-%02u%s%s%s, RAT %u%s\n",
+@@ -8059,6 +8236,9 @@
+ 	if (length < 7) {
+ 		return;
+ 	}
++	if (map_mode() && (map_step != 5 || node != nas2_node || port != nas2_port_number ||
++	    ((m[3] | m[4] << 8) == NAS_BIND_SUBSCRIPTION &&
++	    (!nas2_bind_asked || m[0] != 2 || m[1] != 0x54 || m[2])))) return;
+ 	probe_dump("nas", m, length);
+ 	if ((m[3] | m[4] << 8) == NAS_GET_SUPPORTED_MESSAGES) {
+ 		uint32_t result = ~0u, error = ~0u;
+@@ -8105,6 +8285,10 @@
+ 		return;
+ 	}
+ 	if ((m[3] | m[4] << 8) == NAS_GET_SERVING_SYSTEM) {
++		if (map_mode() && m[0] == 2) {
++			v = qmi_tlv(m, length, 2, &size);
++			if (!v || size != 4 || v[0] || v[1] || v[2] || v[3]) return;
++		}
+ 		if (nas2_bound) {
+ 			nas2_serving_system(m, length);
+ 		}
+@@ -8153,8 +8337,6 @@
+ 			roaming = v[0];
+ 		}
+ 		if ((v = qmi_tlv(m, length, 0x18, &size)) != NULL && size >= 4) {	/* (12-31, chatgpt) the service domain is TLV 0x18 */
+-			domain = (uint32_t)(v[0] | v[1] << 8 | v[2] << 16 | v[3] << 24);
+-		} else if ((v = qmi_tlv(m, length, 0x1c, &size)) != NULL && size >= 4) {
+ 			domain = (uint32_t)(v[0] | v[1] << 8 | v[2] << 16 | v[3] << 24);
+ 		}
+ 		tell("mpss: nas: SYSTEM SELECTION: mode preference %#x (bits: 1 CDMA, 2 EVDO, 4 GSM, 8 UMTS, 0x10 LTE, 0x40 TD-SCDMA), network "
+@@ -8206,6 +8388,12 @@
+ 	if (service != QMI_NAS) {
+ 		return;
+ 	}
++	if (map_mode() && ((!arrived && node == nas2_node && port == nas2_port_number) ||
++	    (arrived && (node != nas2_node || port != nas2_port_number)))) {
++		nas2_bound = nas2_bind_asked = nas2_msgs_asked = false;
++		cellular2_registered = 0;
++		cellular2_operator[0] = 0;
++	}
+ 	if (arrived) {
+ 		nas2_node = node;
+ 		nas2_port_number = port;
+@@ -8386,7 +8574,20 @@
+ {
+ 	uint8_t card[7] = { 0, 0x31, 0, UIM_GET_CARD_STATUS & 0xff, UIM_GET_CARD_STATUS >> 8, 0, 0 };
+ 
+-	if (uim_port != NULL && uim_port_number != 0) {
++	unsigned mode = map_mode();
++	if (mode) {
++		static bool started;
++		if (!uim_port || !uim_port_number) return;
++		if (!__atomic_exchange_n(&started, true, __ATOMIC_ACQ_REL)) {
++			map_step = 1;
++			bool ok = map_run(mode);
++			tell("mpss: map: mode %u %s at step %u pair %u GW %04x/%04x\n",
++			    mode, ok ? "verified" : "STOP", map_step, map_pair, map_primary, sim_secondary_gw);
++			if (ok) map_step = mode == 1 ? 6 : 5;
++			else map_step += 90;
++		}
++		if (map_step != 5) return;
++	} else if (uim_port != NULL && uim_port_number != 0) {
+ 		tell("mpss: uim: about to ask for the card's status (node %u port %u)\n", uim_node, uim_port_number);
+ 		qrtr_send(uim_port, uim_node, uim_port_number, card, sizeof(card));
+ 	} else {
+@@ -11451,7 +11652,7 @@
+ 				nas2_bind();
+ 			}
+ 		}
+-		if (probed && now_us() - watched_at > 10000000ull && uim_port_number != 0 && nas2_port_number != 0) {
++		if (!map_mode() && probed && now_us() - watched_at > 10000000ull && uim_port_number != 0 && nas2_port_number != 0) {
+ 			/* every ten seconds: the card's state as it initializes, and the system's service status */
+ 			uint8_t card[7] = { 0, 0x35, 0, UIM_GET_CARD_STATUS & 0xff, UIM_GET_CARD_STATUS >> 8, 0, 0 };
+ 			uint8_t info[7] = { 0, 0x36, 0, NAS_GET_SYSTEM_INFO & 0xff, NAS_GET_SYSTEM_INFO >> 8, 0, 0 };
+@@ -11756,7 +11957,7 @@
+ 			 * from here, once the modem is registered, the card's status is asked, so the eUICC's USIM is provisioned as
+ 			 * the secondary GW session (dual-SIM layout A) and the EID probes go out.
+ 			 */
+-			if (!sim_probe_late && (cellular_registered || (nas.state.registered && nas.state.has_signal))) {
++			if (!sim_probe_late && (map_step == 5 || cellular_registered || (nas.state.registered && nas.state.has_signal))) {
+ 				sim_probe_late = true;
+ 				tell("mpss: uim: the nas thread: the modem is registered (cellular_registered %d, nas.state.registered %d, has_signal %d), asking the card's status (uim port %u, nas2 port %u)\n",
+ 				    cellular_registered, nas.state.registered, nas.state.has_signal, uim_port_number, nas2_port_number);
+@@ -11768,6 +11969,18 @@
+ 				}
+ 				sim_probe();
+ 				sleep_ms(1500);
++			}
++		}
++		if (map_step == 5 && nas2_port && nas2_port_number) {
++			static uint64_t checked;
++			if (now_us() - checked > 10000000ull) {
++				checked = now_us();
++				if (nas2_bound) {
++					uint8_t ss[7] = { 0, 0x5a, 0, 0x24, 0, 0, 0 };
++					qrtr_send(nas2_port, nas2_node, nas2_port_number, ss, sizeof(ss));
++				} else if (!nas2_bind_asked) {
++					nas2_bind();
++				}
+ 			}
+ 		}
+ 		for (unsigned ms = 0; ms < 2000 && nas_wanted && !cellular_mode_pending(); ms += 100) {

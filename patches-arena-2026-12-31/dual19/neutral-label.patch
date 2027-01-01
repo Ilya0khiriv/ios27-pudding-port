@@ -1,0 +1,42 @@
+--- a/patches-arena-2026-12-31/cellular-dualui6-2026-12-31.m
++++ b/patches-arena-2026-12-31/cellular-dualui6-2026-12-31.m
+@@ -442,18 +442,19 @@
+ 	id v;
+ 	static int said;
+ 
+-	if ([slot intValue] == 2) {
+-		/* (12-31) the second line's state from the kernel: NAS 0x0024 on the bound secondary subscription */
+-		int reg = 0;
+-		size_t rn = sizeof(reg);
+-		char op[48] = "";
+-		size_t on = sizeof(op);
+-
+-		sysctlbyname("kern.hakios.cellular2_registered", &reg, &rn, NULL, 0);
+-		sysctlbyname("kern.hakios.cellular2_operator", op, &on, NULL, 0);
++	BOOL second = [slot intValue] == 2;
++	int reg = 0;
++	size_t rn = sizeof(reg);
++	char op[48] = "";
++	size_t on = sizeof(op);
++	if (sysctlbyname(second ? "kern.hakios.cellular2_registered" : "kern.hakios.cellular_registered",
++	    &reg, &rn, NULL, 0) != 0 || rn != sizeof(reg)) {
++		v = @"Status unavailable";
++	} else {
++		if (sysctlbyname(second ? "kern.hakios.cellular2_operator" : "kern.hakios.cellular_operator",
++		    op, &on, NULL, 0) != 0) op[0] = 0;
++		op[sizeof(op)-1] = 0;
+ 		v = reg ? (op[0] ? [NSString stringWithFormat:@"%s - Registered", op] : @"Registered") : @"Not registered";
+-	} else {
+-		v = @"Registered";
+ 	}
+ 
+ 	(void)self; (void)_cmd;
+@@ -482,7 +483,7 @@
+ 	    @selector(preferenceSpecifierNamed:target:set:get:detail:cell:edit:), @"Primary", controller, (SEL)NULL,
+ 	    @selector(hakiosLineStatus:), Nil, 4 /* PSTitleValueCell */, Nil);
+ 	row2 = ((id (*)(id, SEL, id, id, SEL, SEL, Class, long, Class))objc_msgSend)((id)spec_cls,
+-	    @selector(preferenceSpecifierNamed:target:set:get:detail:cell:edit:), @"Secondary (eSIM)", controller, (SEL)NULL,
++	    @selector(preferenceSpecifierNamed:target:set:get:detail:cell:edit:), @"Secondary", controller, (SEL)NULL,
+ 	    @selector(hakiosLineStatus:), Nil, 4, Nil);
+ 	if (grp == nil || row1 == nil || row2 == nil) return nil;
+ 	[grp setProperty:@"HAKIOS_SIMS_GROUP" forKey:@"id"];
