@@ -7934,8 +7934,15 @@ static bool map_run(unsigned mode)
 	if (mode == 4) return initial == 21 && c[0].apps == 3 && c[1].apps == 2 &&
 	    !c[0].gw && c[1].gw == 0x100 && c[0].state == 7 && c[1].state == 7;
 	if (mode > 3 || (!option("modem_data_off") && !option("modem_map_data")) || option("modem_sim_slot") || !(sessions&1)) return false;
-	if (!option("modem_data_off") && (mode != 2 || initial != 21)) {
-		tell("mpss: map: data enabled, refusing switch or restore\n");
+	/*
+	 * dual23 (2027-01-01, the phone): the pair 21 mapping did NOT survive the reboot that flashed dual22: live143b
+	 * booted at pair 12 and dual22 refused ("data enabled, refusing switch or restore"), so no data was possible
+	 * after a flash. A data-enabled mode 2 boot therefore sends the one 0062 again when the cards are at pair 12.
+	 * WDS is held silent and unbound until map_data_ready() (map_step 5, pair 21, GW 0000/0100): no data request
+	 * is ever sent on the old mapping, and the switch (0062 + the 16 s wait for the cards) runs before it.
+	 */
+	if (!option("modem_data_off") && mode != 2) {
+		tell("mpss: map: data enabled, refusing (mode %u)\n", mode);
 		return false;
 	}
 	if (initial != target) {
@@ -12015,6 +12022,19 @@ nas_thread(__unused void *parameter, __unused wait_result_t result)
 				sim_probe();
 				sleep_ms(1500);
 			}
+		}
+		/*
+		 * dual23 (2027-01-01, the phone): the UIM arrives late on some boots. live147: the nas thread's late
+		 * probe ran with "uim port 0, nas2 port 0", waited 3 s, and sim_probe() returned at its port check
+		 * without starting map_run; the ports answered about 15 s later (uim 185, nas2 194) and sim_probe_late
+		 * was already true, so the mapping was never read or switched. While the map probe has not started
+		 * at all (map_step 0), it is asked again once the UIM port is there.
+		 */
+		if (sim_probe_late && map_mode() && map_step == 0 && uim_port != NULL && uim_port_number != 0) {
+			tell("mpss: uim: the ports are there after the late probe (uim %u, nas2 %u): the map probe is asked again\n",
+			    uim_port_number, nas2_port_number);
+			sim_probe();
+			sleep_ms(1500);
 		}
 		if (map_step == 5 && nas2_port && nas2_port_number) {
 			static uint64_t checked;

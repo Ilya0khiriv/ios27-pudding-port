@@ -1,0 +1,11 @@
+# dual22 boot /private/tmp/live147.txt: UIM/NAS2 services arrive after the late probe's 3 s wait, so map_run never ran
+mpss: 11: after 45147 ms: DMS there, the modem online; NAS there (node 0 port 194), asked 41 times, answered 175, 7 changes; REGISTERED WITH A NETWORK; signal -83 dBm (LTE), 4 bars
+mpss: nas-thread: cellular_registered 1, nas.state.registered 1, has_signal 1, nas.connected 1, nas_opened 1, sim_probe_late 0, uim 0, nas2 0
+mpss: uim: the nas thread: the modem is registered (cellular_registered 1, nas.state.registered 1, has_signal 1), asking the card's status (uim port 0, nas2 port 0)
+mpss: uim: slot status 1: card 2, state 1, logical slot 1, ICCID 10 bytes
+mpss: uim: slot status 2: card 2, state 1, logical slot 2, ICCID 10 bytes
+mpss: nas-thread: cellular_registered 1, nas.state.registered 1, has_signal 1, nas.connected 1, nas_opened 1, sim_probe_late 1, uim 185, nas2 194
+
+# 0047 slot status: pair 12 again (physical 1 logical 1, physical 2 logical 2)
+9838:mpss: uim: slot status 1: card 2, state 1, logical slot 1, ICCID 10 bytes
+9839:mpss: uim: slot status 2: card 2, state 1, logical slot 2, ICCID 10 bytes

@@ -1,0 +1,12 @@
+# dual22 boot (kernel mach.ufs-root-f59e0e838ce5, cmdline tail: modem_map=2 modem_map_data=1 ims=0), /private/tmp/live143b.txt lines 3017-3030
+3017:mpss: map: mode 2 skips 001e (capabilities unqueried)
+3018:mpss: map: txn 7101 msg 0063 send 0
+3020:mpss: map: txn 7101 msg 0063 result 0/0 (error 0x0000)
+3021:mpss: map: L1=P1 L2=P2
+3022:mpss: map: txn 7102 msg 002f send 0
+3025:mpss: map: txn 7102 msg 002f result 0/0 (error 0x0000)
+3026:mpss: map: L1 card 1 apps 2 USIM0 state 7 aidLen 16
+3027:mpss: map: L2 card 1 apps 3 USIM0 state 7 aidLen 12
+3028:mpss: map: GW 0000/0100
+3029:mpss: map: data enabled, refusing switch or restore
+3030:mpss: map: mode 2 STOP at step 1 pair 12 GW 0000/0100
