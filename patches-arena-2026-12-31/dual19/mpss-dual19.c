@@ -7908,7 +7908,7 @@ static bool map_run(unsigned mode)
 	if (!initial || !map_cards(c)) return false;
 	if (mode == 4) return initial == 21 && c[0].apps == 3 && c[1].apps == 2 &&
 	    !c[0].gw && c[1].gw == 0x100 && c[0].state == 7 && c[1].state == 7;
-	if (mode > 3 || !option("modem_data_off") || option("modem_sim_slot") || !(sessions&1)) return false;
+	if (mode > 3 || (!option("modem_data_off") && !option("modem_map_data")) || option("modem_sim_slot") || !(sessions&1)) return false;
 	if (initial != target) {
 		uint8_t req[] = { 1,9,0,2, (uint8_t)(target/10),0,0,0, (uint8_t)(target%10),0,0,0 };
 		if (!(caps&4) || c[0].state != 7 || c[1].state != 7 ||
