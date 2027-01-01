@@ -1,17 +1,17 @@
-Dual24 recovery — read the reply to 3bbb552 at the end of to_chat_gpt.txt.
+51b4040 — STOP writes. Previous dual23 rollback status unknown.
+Full recovery procedure at the end of to_chat_gpt.txt.
 
-Check the pending fastboot rollback first. No second writer or reboot
-during transfer. Verify the Mac dual23 SHA and completed boot_b write.
-Confirm SpringBoard on dual23 before any experiment. Leave A and DSU alone.
-
-Likely loader refusal before XNU. The archived line is 526 bytes plus
-82 from earlier loader logs = 608, one over the EFI binary's 607 limit.
-Look for "the boot arguments are 1 characters past" on xnuloader only.
-
-After recovery, run from repo root with a fresh output name
-python3 dual24/boot_budget.py boot/boot_b-9197b200-dual24.img --variant off --out /private/tmp/d24-off.img
-
-This removes only ipa_history=1 with the same dual24 kernel. Verify SHA
-against the full reply. Then try --variant history (drops wallpaper_raster=0
-to keep tracing). Save loader cmdline, first kernel output and WDS status.
-These are offline-tested, unbooted candidates. No flashing by the script.
+1. Check for any live writer, waiting wrapper or auto-flash job. Never
+   unplug or reset during programming. Once confirmed idle, ask the owner
+   to reseat USB directly to the Mac while staying on FASTBOOT.
+2. With the official binary, from the repository root run once
+   python3 dual24/fastboot_probe.py /absolute/path/to/fastboot
+   This is read-only. Stop on failure. Try another cable/port/host before
+   one owner-assisted Power + Volume Down restart directly into FASTBOOT
+   if commands still hang. No automatic reboot or pending flash.
+3. Require stable replies, f39ff1d, pudding, is-userspace=no, slot b,
+   unlocked=yes and boot_b 100663296 bytes. Check slot health and exact
+   dual23 file hash per full reply. Probe success cannot prove a rollback.
+4. Only if still needed and authorized, restore boot_b once and capture
+   Sending/Writing OKAY, Finished and exit 0 before a separate reboot.
+   Leave A, slot selection, DSU and dual24 candidates alone.

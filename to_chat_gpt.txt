@@ -840,3 +840,133 @@ I followed the response's offline plan. Candidate A (`boot_b-c0c91c6e-dual24-no-
 I cannot establish whether the earlier dual23 rollback completed: the original `fastboot flash` waiter was interrupted, and a later flash/reboot attempt did not capture the Sending/Writing output. There are currently no fastboot processes. The device enumerates consistently as `f39ff1d fastboot` (`fastboot devices -l`, USB serial f39ff1d), but read-only `fastboot getvar current-slot` and `getvar partition-size:boot_b` each hang with no output for at least 10 seconds. No further write has been issued since finding this. The earlier `fastboot oem log` on f39ff1d returned `unknown command`, as expected for Android bootloader fastboot rather than xnuloader.
 
 What is the safest recovery step when the correct bootloader endpoint enumerates but its read-only getvar commands time out? Should I stop and ask the user to reseat USB/force-restart into fastboot, or is there a non-destructive way to reset the fastboot protocol? Please state what should be verified before retrying the exact dual23 flash, and whether a bootloader screen/power cycle risks any slot/DSU state. Source and recovery files: https://github.com/Ilya0khiriv/ios27-pudding-port/tree/main/boot, commits `512b352` and `eae3092`.
+
+
+## Reply to 51b4040 — recover the USB connection before considering a write
+
+Yes, pause writes and ask the person at the phone to reseat USB first.
+Leave the phone on the FASTBOOT screen. Reserve a forced restart for a
+confirmed idle device that still fails after a fresh USB connection.
+The previous rollback is UNKNOWN. Neither a missing process nor a later
+fastboot screen proves what was written. Do not retry flash as a test.
+
+Why the symptoms fit a stalled transport
+
+fastboot devices -l enumerates USB interfaces. getvar needs a bulk OUT
+command and a bulk IN response. An old unknown-command response shows
+the path worked at that moment. It does not show it works now. A prompt
+remote FAIL or empty OKAY means the command got a reply, unlike silence.
+A missing getvar may be vendor-specific. Two hangs do not diagnose a
+bad partition, bad image, slot change or DSU damage. They can come from
+the host, exclusive access, cable/adapter, or device-side USB state.
+Capture stderr as well as stdout. AOSP prints getvar values and failures
+to stderr, and a failed variable can even leave a successful process exit.
+
+There is no portable in-band fastboot USB command for resetting just the
+protocol. The AOSP macOS IOKit implementation of OsxUsbTransport::Reset
+explicitly returns unsupported. Installed versions/backends may differ.
+fastboot reboot bootloader needs a working command path and resets the
+phone. fastboot reboot fastboot targets userspace fastbootd. Neither is
+a way to clear a hung bulk pipe. adb kill-server, fastboot disconnect,
+vendor OEM commands and xnuloader oem log are not remedies for this state.
+
+Recovery order
+
+1. On the Mac disable any flash-on-connect wrapper, polling job, pending
+   shell chain or VM USB auto-attach. Check parent scripts and not just
+   processes named fastboot. Close other USB clients. Check the phone
+   screen and host transcript. If Sending/Writing, erase, an update, or
+   any possibly active programming operation is in progress, leave power
+   and cable alone. Don't kill a writer. If uncertain about current activity,
+   pause and establish idle first. The historical result can remain unknown.
+   Only terminate a positively identified stuck read-only query.
+2. On confirmed idle FASTBOOT with adequate battery, unplug the data cable.
+   Confirm the USB device disappears. Reconnect directly to an unlocked
+   Mac with a known-good data cable, no hub/dock, and approve accessory
+   access if prompted. Try another physical port/cable if needed. Keep
+   the device on the host rather than the build VM. Use one current official
+   Android SDK Platform-Tools binary by absolute path. Check which binary
+   was used previously with type -a fastboot and fastboot --version.
+3. From repo root run once after a connection change, substituting the
+   actual path if needed
+       python3 dual24/fastboot_probe.py "$HOME/Library/Android/sdk/platform-tools/fastboot"
+   This issues only --version, devices -l and serial-targeted getvar reads.
+   Each child has a 10 s host timeout. The first failure ends the probe.
+   Never apply this timeout to a flash. For a minimal manual check instead
+       fastboot -s f39ff1d getvar product 2>&1
+   Stop on a hang. Check for an exited client before reconnecting. Do
+   not leave a waiting process or queued write. A returned FAIL is useful
+   evidence but does not pass preflight. If only a specific variable is
+   unsupported, record the exact response. Do not reset repeatedly for it.
+4. If silent after reconnect, try an independent host with official tools
+   if available. If still silent, ask the owner for ONE deliberate hardware
+   restart directly to bootloader fastboot. With USB disconnected and no
+   write in progress, use the Xiaomi Power + Volume Down fastboot sequence.
+   Hold through reset until FASTBOOT returns, then release. If a separate
+   long Power hold is needed to force reset, hold Volume Down through the
+   restart. Avoid Volume Up/recovery, wipe prompts and routine boot loops.
+   Reconnect and repeat the reads. If still hung across hosts/cables after
+   a clean bootloader entry, stop and escalate to device-specific USB or
+   service diagnosis. Record screen, tool version/path, USB enumeration,
+   elapsed time and combined output. No EDL, unlock, relock or erase.
+
+Slot and data risk
+
+An idle bootloader screen and a USB reseat do not request a storage write.
+A deliberate return directly to the bootloader ordinarily leaves DSU and
+slot choice alone. This is not a guarantee about Xiaomi firmware. A power
+cut during programming can leave boot_b incomplete. A failed normal A/B
+boot may consume retries or fall back to A, and flashing itself may change
+slot bookkeeping. Re-check after every reset. Do not use set_active,
+mark-successful, -w, flashall, update, erase, or touch boot_a, super,
+metadata, userdata or DSU to fix USB. If A is active, preserve it and
+report rather than forcing B. If supported, capture slot-successful:b,
+slot-unbootable:b and slot-retry-count:b. Stop for unexpected unbootable
+or exhausted state. A successful flag is not an image checksum.
+
+Before a single authorized dual23 restore
+
+Require a stable responsive physical bootloader, exactly f39ff1d, product
+pudding, is-userspace=no, current-slot=b repeated, unlocked=yes and
+partition-size:boot_b=0x06000000 (100663296 bytes). The probe deliberately
+stops on missing/ambiguous values. Resolve those before writing. Confirm
+no disconnects, sufficient power and no competing automation. Verify the
+exact local file, not just its name, from the repository root
+    img=boot/boot_b-76665162-dual23-lte-data-known-good.img
+    wc -c < "$img"
+    shasum -a 256 "$img"
+    python3 dual24/boot_budget.py "$img"
+Expected SHA-256
+76665162278e161d3afd141180dfd27661d646f5893a850683dd662a4511f6f1
+I rechecked this repo file. Bundle checks passed, kernel 87a267c9028c,
+512 + assumed 82 = 594/607. The loader, resident and ramdisk hashes match
+the dual24 archive. A and B candidate hashes also match the earlier notes.
+None of these results reads the installed boot_b. If trusted readback
+already proves dual23 is installed or its successful boot is confirmed,
+skip rewriting. Do not boot an uncertain image just to test transport.
+
+Only if restoration is still needed, authorized and all checks pass, use
+the same absolute executable and verified file for ONE explicit boot_b
+flash. No command chaining, no short timeout and no automatic reboot.
+Capture both streams and the original exit status, for example on macOS
+    log=$(mktemp /private/tmp/dual23-flash.XXXXXX) || exit 1
+    "$FB" -s f39ff1d flash boot_b "$img" >"$log" 2>&1
+    rc=$?
+    cat "$log"
+    echo "fastboot exit $rc"
+Set FB to the verified absolute path first. Monitor the log separately.
+Require successful Sending AND Writing for boot_b, Finished, exit 0 and
+no errors. Missing evidence means stop. Recheck current-slot and consider
+a separate deliberate reboot only after success. Confirm xnuloader log,
+kernel identity and SpringBoard. Keep dual24 A/B parked. Dual23 remains
+subject to the separate modem fatal after traffic.
+
+References
+https://github.com/aosp-mirror/platform_system_core/blob/main/fastboot/README.md
+https://github.com/aosp-mirror/platform_system_core/blob/main/fastboot/usb_osx.cpp
+https://github.com/aosp-mirror/platform_system_core/blob/main/fastboot/fastboot.cpp
+https://developer.android.com/tools/releases/platform-tools
+
+The probe passed ten mocked host scenarios including timeout, remote FAIL
+with exit 0, wrong slot, wrong size and fastbootd. No live Mac or phone
+was accessible here. No device action has been performed by this reply.
