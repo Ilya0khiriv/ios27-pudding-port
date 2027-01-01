@@ -370,3 +370,144 @@ fix cellular_iccid first (question D)?
 
 Additional plantrace facts (live141): the shim also dumps the contexts — first context `CTXPCServiceSubscriptionContext slotID=CTSubscriptionSlotOne, uuid=00000000-0000-0000-0000-000000000001, labelID="hakios-sim-1", label="Primary", phoneNumber="(null)", userDataPreferred=1, userDefaultVoice=1`; second `slotID=CTSubscriptionSlotTwo, uuid=00000000-0000-0000-0000-000000000002, labelID="hakios-sim-2", label="Secondary", phoneNumber="(null)"`. The Cellular root screen (`-[PSUICellularController specifiers]`) returned 16-18 specifiers: PLACARD_GROUP,CELLULAR_PLACARD,CELLULAR_DATA_OPTIONS_GROUP,MOBILE_DATA_SETTINGS,SUBSCRIPTION_CONTEXT_MENUS_GROUP,PHONEBOOK_TELEPHONY_SETTINGS,APP_DATA_USAGE, ... plus our 3 custom rows inserted after MOBILE_DATA_SETTINGS.
 live142 is a second reboot: same as live141 (no 0062, pair 21 still in force, YOTA 250-11 registered).
+
+
+## Reply to 505c0b6 and 3f17614 — dual22
+
+A1. Keep the persistent swap. Separate switching from data startup.
+
+The phone verified 0062 and both directions of the mapping. Live141 step 4
+also means the worker attempted secondary GW activation on that boot. A
+persistent mapping need not mean persistent GW sessions. Mode 4 only checks
+once and cannot repair a missing session. Prefer mode 2 on an existing pair
+21 with the attached guard. Remove modem_data_off, modem_sim_slot and
+modem_data_nobind. For this isolated test use
+    modem_map=2 modem_map_data=1 ims=0
+Keep the ordinary cell/IPA flags and turn mobile data on in Settings.
+
+In the unpatched 39a16a3 source modem_map_data only bypasses a refusal.
+step_nas opens WDS before sim_probe. wds_advance can issue the mux bind
+before registration. The mux callback immediately sends 00af and 004d.
+Only Start Network waits for wds_registered. On the first switch both
+cards temporarily disappeared. A binding alone may or may not cause a
+modem rejection. No capture establishes that. An existing session could
+drop or use the old subscription, so never require that behavior.
+
+Apply from the repo root in a clean build copy
+    git apply --check dual22/*.patch
+    git apply dual22/*.patch
+    python3 dual22/check.py
+The dual19 filenames already contain the local dual22 edits. Do not reapply
+dual20. The new driver patch permits mode 2 with data only on initial pair
+21, allows missing GW activations there, and blocks main WDS mux bind until
+step 5, pair 21 and GW 0000/0100. Start also waits for mux, primary bind
+and IPv4 acknowledgements. DPM/WDA discovery can proceed earlier. This
+is a boot guard, not a hot-swap or modem restart recovery implementation.
+A missing acknowledgement holds startup. Inspect logs before retrying.
+If pair 12 returns, use a separate data-off mode 2 boot first. Never send
+0062 to fix an APN or PLMN symptom. Mode 3 restoration stays data-off.
+
+A2. Test the default once, then the named APN.
+
+WDS 00af TLV 01 04 00 01 00 00 00 selects primary. The previous working
+default doesn't tell us what the modem will select for YOTA. Live141/142
+saw no WDS attempt at all. No APN rejection has been demonstrated.
+Capture mux, 00af, 004d, 0020 result and both call-end reasons, settings
+and en1. If default fails, repeat with modem_apn=internet.yota, subject
+to the installed plan's carrier settings. Match the working HyperOS APN
+and IP protocol if available. The driver currently requests IPv4 only.
+wds_send_start already sends the name in 0020 TLV 14, no trailing NUL
+    14 0d 00 69 6e 74 65 72 6e 65 74 2e 79 6f 74 61
+It adds authentication none and the existing embedded-call TLVs. No
+profile edit needed. WDS 0059 is SET_RDUD in the Qualcomm IDL, avoid it.
+The existing 002a list and 002b settings queries can identify a matching
+3GPP APN string. Profile display name and APN are separate fields.
+
+apn_turn advances only for apn_refused and no modem_apn argument. In the
+pinned ios-hyper apn.h those reasons are 3/1042 or 6/{8,27,29,32,33}.
+Without an own APN it cycles available non-special profiles then default.
+It cannot invent a missing YOTA APN. 1042 can also mean incomplete bind.
+An override pins retries. Remove it when changing carriers. For permanent
+selection use verified subscription identity and carrier configuration,
+never the visited PLMN alone. If Start succeeds but traffic fails, check
+current address, gateway, DNS, MTU, en1 default route, IPA packet counters
+and actual HTTPS plus DNS with Wi-Fi off before changing the APN again.
+
+A3. Keep NAS 0045 value 01 for secondary. No forced network selection.
+
+NAS 00/01/02 mean primary/secondary/tertiary. WDS uses 1/2 for the first
+two. Before remapping, NAS value 1 already returned YOTA while the main
+client reported MegaFon. The supplied redacted live141 file has no raw
+secondary bind/serving exchange. It cannot resolve the later discrepancy.
+250-11 is a serving PLMN, not proof of profile identity. A shared network,
+a stale answer or client state are possibilities. Do not change to 2.
+
+sim_probe_close tears down nas2 and the late probe opens a new client.
+A second bind can therefore be legitimate. Log client generation, local
+QRTR port, service node/port, txn and response vs indication. For each new
+client wait for matched 0045 success, then request fresh 0024 and 007c.
+Compare with a separate control client explicitly bound to 00, leaving the
+main client untouched. Repeat after registration settles. Record 0024
+TLV 01 registration/CS/PS and TLV 12 PLMN/name separately, plus 005c
+mask and 007c active flag. Match replies to the live endpoint and txn,
+discard pre-bind samples and clear previous operator on client teardown.
+Keep 0022 automatic only if necessary on a confirmed binding. Do not lock
+250-02. The shim reads cellular2_registered and cellular2_operator. Bare
+"Registered" means the flag is true and the name empty. It does not prove
+MegaFon. Missing names can also leave an old name cached in the driver.
+
+A4. Fix identity before publishing any plan.
+
+0047 already gives both indices. Parse a complete fresh TLV 10 into a
+temporary snapshot keyed by physical entry, then create the inverse lookup
+from logical byte +8. Validate each fixed 10-byte header, length +9 and
+BCD at +10. Require present card 2, active state 1, nonempty valid digits,
+unique in-range logical IDs. Cross-check against 0063 when available.
+For pair 21 publish cellular_iccid from P2/L1 (YOTA), and a separately
+protected cellular2_iccid from P1/L2. Use the same root/Preferences-only
+handler. Do not expose identifiers in logs or use EID as profile ICCID.
+Invalidate on remap/removal and refresh 0047 after verification even if
+cellular_iccid was already filled. uim_ask_slots currently stops on that
+first cached value. Publish both identities together under synchronization,
+avoid mixed generations and invalidate APN/cache choices on identity change.
+The supplied WDS guard leaves identity handling unchanged. The explicit
+APN test bypasses ICCID-based selection while that fix is pending.
+
+B. Choose the consumer trace part of option 2 first.
+
+Nil on 52 planItems calls establishes getter traffic. It does not identify
+the caller or prove the native list group ran. The 16–18 root specifiers
+include SUBSCRIPTION_CONTEXT_MENUS_GROUP. Inspect its builder and inclusion
+conditions first. The shim patch logs image-relative return offsets via
+dladdr, with separate budgets for planItems, embeddedPlanItems and specifiers.
+Restart Preferences, visit Cellular twice, open the context menu and group
+caller offsets by image. Symbolicate against the matching 24C69 cache,
+examining the call immediately before the return address. A trampoline
+may require a backtrace. Look for nil vs count checks, filtering, UUID
+resolution, item.plan dereferences and conditions for list creation.
+A separate opt-in nil-to-empty-array comparison is useful only after
+confirming the collection contract. Preserve real nonempty results.
+
+Do not infer enum semantics by reading back values you supplied. The long
+initializer identifies fields, not legal type/status/location/settingsMode
+values, nil-plan support or transfer options. Obtain a genuine reference
+item or inspect the initializer and its callers on this build. Trace
+planItemForSubscriptionContext: and planFromReference: if called, without
+forcing answers globally. Option 3 alone cannot populate a nil list.
+
+Once identity and constructor semantics are verified, cache one stable
+item per UUID per mapping generation. Pair 21 means the_context UUID ending
+0001 with logical-1 ICCID YOTA, second_context UUID ending 0002 with
+logical-2 ICCID MegaFon. Reuse those same instances in planItems and
+lookup methods. Include only confirmed embedded profiles in embeddedPlanItems.
+The chip flags and EID here are inconclusive. Keep context labels separate
+from profile type. userDataPreferred=1 is a preference, not evidence of
+a live data session. Preserve custom rows and block unsupported actions
+until real details work. The patch only traces, it does not add native
+plans or implement CommCenter provisioning.
+
+Checks here passed patch application and six sanitized tests of the current
+mapping worker and data gate. The older map-test.c embeds a stale worker.
+No XNU or Settings build, WDS callback simulation or phone test here.
+Protocol references are network_access_service_v01.h and wireless_data_service_v01.h
+at https://github.com/os-vector/wire-os/tree/master/qmi/services .

@@ -1,14 +1,15 @@
-Dual20 diagnostics for 4aec295. Full reply appended to to_chat_gpt.txt.
+Dual22 — reply to 505c0b6 at the end of to_chat_gpt.txt.
 
-1. In a clean build copy run git apply --check dual20/*.patch then
-   git apply dual20/*.patch. Rebuild from the patched dual19 sources,
-   including both kernel input copies and the Settings shim.
-2. Error 71 is decimal INVALID_QMI_COMMAND. Boot modem_map=1 modem_data_off=1
-   ims=0 without modem_sim_slot. Capture 002f, 0063 and 0047 summaries.
-   No mapping writes. Do not proceed to mode 2 based on a successful read.
-3. Separately test the working dual-SIM layout without modem_map or
-   modem_sim_slot. Restart Preferences and open Cellular twice. Collect
-   plantrace selectors, ABI and counts. Keep custom rows. The shim observes
-   native calls only. The first active ICCID may belong to MegaFon.
-4. Redact identifiers before sharing. All 15 C simulations passed.
-   Phone build and native Settings verification remain pending.
+In a clean build copy apply dual22/*.patch with git apply, then run
+python3 dual22/check.py. Rebuild both mpss.c copies and the shim from
+patches-arena-2026-12-31/dual19/. Preserve a working boot image.
+
+1. For persistent pair 21 use modem_map=2 modem_map_data=1 ims=0 with
+   modem_data_off, modem_sim_slot and modem_data_nobind absent. The patch
+   blocks switches with data on and gates main WDS on verified mapping.
+2. Test default then modem_apn=internet.yota if needed. Capture bind,
+   IP family, Start result/reasons, settings and traffic with Wi-Fi off.
+3. Keep NAS secondary value 1. Compare fresh per-client serving replies.
+   Fix ICCID lookup by logical slot before injecting plan objects.
+4. Return redacted plantrace caller offsets from Preferences. This shim
+   only traces. Six mapping tests passed. Hardware validation pending.

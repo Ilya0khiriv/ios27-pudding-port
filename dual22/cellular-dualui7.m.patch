@@ -1,0 +1,24 @@
+--- a/patches-arena-2026-12-31/dual19/cellular-dualui7.m
++++ b/patches-arena-2026-12-31/dual19/cellular-dualui7.m
+@@ -1919,8 +1919,19 @@
+ 	id (*original)(id, SEL) = sel_isEqual(cmd, sel_registerName("planItems")) ? hk_items :
+ 	    sel_isEqual(cmd, sel_registerName("embeddedPlanItems")) ? hk_embedded : hk_specs;
+ 	id value = original(obj, cmd);
+-	static unsigned seen;
+-	if (__atomic_fetch_add(&seen, 1, __ATOMIC_RELAXED) < 60) {
++	static unsigned seen[3];
++	unsigned which = sel_isEqual(cmd, sel_registerName("planItems")) ? 0 :
++	    sel_isEqual(cmd, sel_registerName("embeddedPlanItems")) ? 1 : 2;
++	if (__atomic_fetch_add(&seen[which], 1, __ATOMIC_RELAXED) < 96) {
++		Dl_info info;
++		void *ra = __builtin_return_address(0);
++#if __has_feature(ptrauth_calls)
++		ra = ptrauth_strip(ra, ptrauth_key_return_address);
++#endif
++		if (dladdr(ra, &info) && info.dli_fbase)
++			say("plantrace %s caller %s +0x%lx %s", sel_getName(cmd),
++			    info.dli_fname ?: "?", (unsigned long)((uintptr_t)ra - (uintptr_t)info.dli_fbase),
++			    info.dli_sname ?: "?");
+ 		NSArray *a = [value isKindOfClass:[NSArray class]] ? value : nil;
+ 		say("plantrace %s %s count=%lu first=%s", sel_getName(cmd),
+ 		    value ? object_getClassName(value) : "nil", (unsigned long)a.count,
