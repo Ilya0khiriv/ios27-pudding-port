@@ -6868,6 +6868,16 @@ static uint32_t wds_node, wds_port_number, wda_node, wda_port_number, dpm_node, 
 static volatile bool wds_started, wds_up, wds_bound, wda_set;
 static volatile bool dpm_done, dpm_open, wda_sent, wda_done;  /* the port mapped, the data format asked and answered */
 static uint64_t data_setup_began;       /* when WDS was first seen: the mapping and the format get 20 s before the bind goes ahead */
+static volatile bool map_sub_ok, map_v4_ok;
+static unsigned map_mode(void);
+static bool map_data_ready(void)
+{
+	unsigned mode = map_mode();
+	if (!mode) return true;
+	return (mode == 4 || (mode == 2 && option("modem_map_data"))) &&
+	    map_step == 5 && map_pair == 21 && map_primary == 0 && sim_secondary_gw == 0x100;
+}
+
 static volatile bool wds_bind_sent, wds_start_pending;
 static uint64_t wds_last_try;           /* when the bind or the session was last sent, for the retry */
 static uint32_t wds_handle;
@@ -7042,6 +7052,7 @@ wds_receive(__unused void *context, __unused uint32_t node, __unused uint32_t po
 	if (length < 7) {
 		return;
 	}
+	if (map_mode() && (node != wds_node || port != wds_port_number)) return;
 	probe_dump("wds", m, length);
 	message = (uint16_t)(m[3] | m[4] << 8);
 	if (m[0] == 4 && message == WDS_PACKET_SERVICE_STATUS && (v = qmi_tlv(m, length, 0x01, &size)) != NULL && size >= 1 &&
@@ -7130,6 +7141,11 @@ wds_receive(__unused void *context, __unused uint32_t node, __unused uint32_t po
 			result = (uint32_t)(v[0] | v[1] << 8);
 			error = (uint32_t)(v[2] | v[3] << 8);
 		}
+		if (map_mode() && (!map_data_ready() || !wds_bind_sent || m[1] != 0x44 || m[2])) return;
+		if (map_mode() && (result || error)) {
+			tell("mpss: wds: mux failed %u/%u, holding data\n", result, error);
+			return;
+		}
 		wds_bound = result == 0;
 		tell("mpss: wds: the client %s to mux %u of the embedded port (result %u, error %u); the session waits for registration%s\n",
 		    wds_bound ? "is bound" : "IS NOT BOUND", DATA_MUX, result, error, wds_bound ? "" : " (started all the same)");
@@ -7150,6 +7166,10 @@ wds_receive(__unused void *context, __unused uint32_t node, __unused uint32_t po
 		}
 		wds_last_try = now_us();        /* give the session a moment after the bind */
 		wds_advance();
+	} else if (map_mode() && m[0] == 2 && message == 0xaf && m[1] == 0x41 && !m[2] && wds_bound) {
+		v = qmi_tlv(m, length, 2, &size);
+		map_sub_ok = v && size == 4 && !(v[0] | v[1] | v[2] | v[3]);
+		tell("mpss: wds: primary subscription acknowledged %d\n", (int)map_sub_ok);
 	} else if (m[0] == 2 && message == WDS_SET_IP_FAMILY) {
 		uint32_t result = ~0u, error = ~0u;
 
@@ -7157,6 +7177,7 @@ wds_receive(__unused void *context, __unused uint32_t node, __unused uint32_t po
 			result = (uint32_t)(v[0] | v[1] << 8);
 			error = (uint32_t)(v[2] | v[3] << 8);
 		}
+		if (map_mode() && wds_bound && m[1] == 0x46 && !m[2]) map_v4_ok = !result && !error;
 		tell("mpss: wds: the IP family (IPv4) %s (result %u, error %u)\n", result == 0 ? "is set" : "is not set", result, error);
 	} else if (m[0] == 2 && message == WDS_STOP_NETWORK_INTERFACE) {
 		uint32_t result = ~0u, error = ~0u;
@@ -7210,6 +7231,8 @@ wds_server(__unused void *context, bool arrived, uint32_t service, __unused uint
 		return;
 	}
 	if (arrived) {
+		if (map_mode() && (node != wds_node || port != wds_port_number))
+			map_sub_ok = map_v4_ok = wds_bound = wds_bind_sent = false;
 		wds_node = node;
 		wds_port_number = port;
 	} else if (node == wds_node && port == wds_port_number) {
@@ -7255,7 +7278,7 @@ wds_advance(void)
 		0x10, 8, 0, DATA_ENDPOINT_EMBEDDED, 0, 0, 0, DATA_ENDPOINT_INTERFACE, 0, 0, 0,
 		0x11, 1, 0, DATA_MUX };
 
-	if (wds_port == NULL || wds_port_number == 0 || wds_up) {
+	if (!map_data_ready() || wds_port == NULL || wds_port_number == 0 || wds_up) {
 		return;
 	}
 	if (data_setup_began == 0) {
@@ -7282,6 +7305,7 @@ wds_advance(void)
 		qrtr_send(wds_port, wds_node, wds_port_number, bind, sizeof(bind));
 		return;
 	}
+	if (map_mode() && (!wds_bound || !map_sub_ok || !map_v4_ok)) return;
 	/* start the session only once registered, and retry while it is refused */
 	/*
 	 * (2026-11-14, popsicle IPA v5.5) not before the modem's IPA driver has taken INIT_DRIVER: started earlier, the modem
@@ -7425,6 +7449,7 @@ wds_close(void)
 	wds_node = wds_port_number = wda_node = wda_port_number = dpm_node = dpm_port_number = 0;
 	dpm_done = dpm_open = wda_sent = wda_done = false;
 	data_setup_began = 0;
+	map_sub_ok = map_v4_ok = false;
 	wds_started = wds_up = wds_bound = wda_set = false;
 	wds_bind_sent = wds_start_pending = wds_registered = false;
 	wds_last_try = 0;
@@ -7909,6 +7934,10 @@ static bool map_run(unsigned mode)
 	if (mode == 4) return initial == 21 && c[0].apps == 3 && c[1].apps == 2 &&
 	    !c[0].gw && c[1].gw == 0x100 && c[0].state == 7 && c[1].state == 7;
 	if (mode > 3 || (!option("modem_data_off") && !option("modem_map_data")) || option("modem_sim_slot") || !(sessions&1)) return false;
+	if (!option("modem_data_off") && (mode != 2 || initial != 21)) {
+		tell("mpss: map: data enabled, refusing switch or restore\n");
+		return false;
+	}
 	if (initial != target) {
 		uint8_t req[] = { 1,9,0,2, (uint8_t)(target/10),0,0,0, (uint8_t)(target%10),0,0,0 };
 		if (!(caps&4) || c[0].state != 7 || c[1].state != 7 ||
