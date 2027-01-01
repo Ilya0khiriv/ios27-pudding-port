@@ -1,0 +1,42 @@
+# dual23 boot (kernel mach.ufs-root-87a267c9028c, boot_b sha256 76665162..., cmdline tail: modem_map=2 modem_map_data=1 ims=0) /private/tmp/live149.txt key lines
+mpss: map: mode 2 skips 001e (capabilities unqueried)
+mpss: map: txn 7101 msg 0063 send 0
+mpss: map: txn 7101 msg 0063 result 0/0 (error 0x0000)
+mpss: map: L1=P1 L2=P2
+mpss: map: txn 7102 msg 002f send 0
+2027-01-01 14:58:55.631813+0000 wifid[36:1717] [] nw_network_agent_open_control_socket Successfully connected netagent socket 5
+mpss: map: txn 7102 msg 002f result 0/0 (error 0x0000)
+mpss: map: L1 card 1 apps 2 USIM0 state 7 aidLen 16
+mpss: map: L2 card 1 apps 3 USIM0 state 7 aidLen 12
+mpss: map: GW 0000/0100
+mpss: map: requesting 21 (L1,L2) once
+mpss: map: txn 7103 msg 0062 send 0
+mpss: wds: about to start the data session (IPv4, the default profile)
+mpss: wds: < answer 0x20, transaction 65, 21 bytes: result 0, error 0; 02 41 00 20 00 0e 00 02 04 00 00 00 00 00 01 04 00 a0 d0 0e 30
+mpss: wds: THE DATA SESSION IS STARTED (handle 0x300ed0a0); its settings asked for
+mpss: wds: < indication 0x22, transaction 1, 29 bytes: result 4294967295, error 4294967295; 04 01 00 22 00 16 00 01 02 00 02 00 12 01 00 04 13 02 00 81 88 14 01 00 00 15 01 00 00
+nw: pk: QDSS configuration downloaded 0x44 0x1865
+mpss: wds: < answer 0x2d, transaction 66, 60 bytes: result 0, error 0; 02 42 00 2d 00 35 00 02 04 00 00 00 00 00 15 04 00 4d ab cd 0a 16 04 00 44 ab cd 0a 1e 04 00 c3 11 a6 0a 20 04 00 c4 11 a6 0a 21 04 00 f8 ff ff ff 29 04 00 dc 05 00 00 2b 01 00 04
+mpss: wds: THE DATA SESSION'S SETTINGS: address 10.166.17.195, gateway 10.166.17.196, netmask 255.255.255.248, DNS 10.205.171.77 10.205.171.68, MTU 1500
+cell: the data session is UP: 10.166.17.195 (the modem's mask 255.255.255.248 and gateway 10.166.17.196; en1 is told /24 and router 10.166.17.1), DNS 10.205.171.77 10.205.171.68, MTU 1500
+mpss: nas sub2: supported messages: result 0, error 0, bitmap 45 bytes; NAS 0x0045 IS ADVERTISED (byte 8, mask 0x20)
+mpss: nas sub2: binding this client to the secondary subscription: NAS 0x0045, TLV 0x01 = 1
+mpss: nas: < answer 0x45, transaction 84, 14 bytes: result 0, error 0; 02 54 00 45 00 07 00 02 04 00 00 00 00 00
+mpss: nas sub2: binding this client to subscription 2: result 0, error 0
+mpss: nas sub2: bound; asking the serving system 0x0024, registering the indications 0x13/0x18/0x19, the dual standby preference 0x005c, the subscription info 0x007c and the selection preference 0x0034
+mpss: nas: < answer 0x24, transaction 85, 74 bytes: result 0, error 0; 02 55 00 24 00 43 00 02 04 00 00 00 00 00 01 06 00 01 01 01 02 01 08 10 01 00 01 11 02 00 01 0b 12 05 00 fa 00 0b 00 00 15 03 00 01 08 01 1a 01 00 14 1b 01 00 00 1d 04 00 03 ce 01 09 24 02 00 ...
+mpss: nas sub2: SERVING SYSTEM: registration 1 (1 registered), CS 1, PS 1, selected network 2, network 250-11, RAT 8 -- REGISTERED ON THE SECOND LINE
+cell: NAS reg 1 net "YOTA" mapStep 5 caps c pair 21 GW 0000/0100 cards 6 prov2 sent 1 result 0/0 nas2 bound 1 bind 0/0 reg 1 net ""
+mpss: mwatch: +37560 ms: the modem's state 0x106 READY HANDOVER
+thermal: the guard: 682 tenths C: step 8 of 9
+mpss: mwatch: the modem wrote a crash reason: crash reason (item 421): ipa_ipfltr.c:2837:IPA Assert: pkt_hdr != NULL failed
+mpss: 12: THE MODEM'S LAST WORDS (item 421, 256 bytes): "ipa_ipfltr.c:2837:IPA Assert: pkt_hdr != NULL failed"
+mpss: mwatch: +42300 ms: the modem's state 0x107 READY HANDOVER FATAL
+hakios: crash of the modem at 97 s: "ipa_ipfltr.c:2837:IPA Assert: pkt_hdr != NULL failed" (SIM in, slots asked 2 times, NAS 20); no service until the next boot
+cell: the data session is down: 0.0.0.0 (the modem's mask 0.0.0.0 and gateway 0.0.0.0; en1 is told /24 and router 0.0.0.1), DNS 0.0.0.0 0.0.0.0, MTU 0
+mpss: mode: THE DATA SESSION IS STOPPED (the modem crashed; it was up, handle 0)
+cell: so far 2588 packets to the modem, 3773 from it; dropped 5 out, 0 in; 0 not IPv4; ARP 3, DHCP 3; session DOWN; IPA: to the modem 2588 packets (309083 bytes, 0 dropped), from it 3773 (4599310 bytes), 0 to the LAN endpoint; errors 0/0/0; channels 2/2/2/2
+cell: NAS reg 0 net "" mapStep 5 caps c pair 21 GW 0000/0100 cards 6 prov2 sent 1 result 0/0 nas2 bound 1 bind 0/0 reg 1 net ""
+
+# plantrace caller (dual22 shim):
+hakios-cell: Preferences[295]: plantrace planItems caller /System/Library/PrivateFrameworks/SettingsCellularUI.framework/SettingsCellularUI +0x7b554 <redacted>

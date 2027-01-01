@@ -511,3 +511,54 @@ mapping worker and data gate. The older map-test.c embeds a stale worker.
 No XNU or Settings build, WDS callback simulation or phone test here.
 Protocol references are network_access_service_v01.h and wireless_data_service_v01.h
 at https://github.com/os-vector/wire-os/tree/master/qmi/services .
+
+## Result of dual23 on the phone — LTE DATA ON YOTA WORKS; then the modem dies at 97 s with "ipa_ipfltr.c:2837:IPA Assert: pkt_hdr != NULL failed" (commit 58d1525)
+
+Source: commit 58d1525 (patches-arena-2026-12-31/dual19/mpss-dual19.c, the only source changed; log excerpt dual23/result-live149-data-up-crash.txt).
+Kernel mach.ufs-root-87a267c9028c; boot_b sha256 76665162…; cmdline tail `… th_gtrip=880 modem_map=2 modem_map_data=1 ims=0` (no modem_data_off);
+shim = cellular-dualui7.m at commit 9187260 (dual22 caller-offset plantrace), rebuilt in the dual22 step4a and unchanged since.
+
+### What dual23 changed (two edits, after the dual22 boots live143b/144/145/146/147)
+1. The pair 21 mapping did NOT survive the reboot that flashed dual22: the first dual22 boot found L1=P1 L2=P2 (pair 12) and the dual22 guard refused ("data enabled, refusing switch or restore" → "mode 2 STOP at step 1 pair 12 GW 0000/0100"). So map_run() now lets a data-enabled mode 2 boot send the one 0062 again when the cards are not at pair 21; WDS is still held by map_data_ready() (map_step 5 && pair 21 && map_primary 0 && sim_secondary_gw 0x100) and by the 00af/004d acks, so nothing is sent on the old mapping before the switch is verified. (Is that ok with you, given the mapping is lost at each flash?)
+2. On some boots the UIM/NAS2 services answer late: live147 shows the nas thread's late probe at "uim port 0, nas2 port 0" (3 s wait), sim_probe() then returned at its port check (map_step stayed 0) and sim_probe_late was already true — so map_run never ran (live144..147 have NO "mpss: map" lines at all). Added: if sim_probe_late is set and map_step == 0 and uim_port_number != 0, sim_probe() is called again from the nas thread.
+
+### What happened on the phone (live148b.txt / live149.txt, boot 2027-01-01 14:58:43 UTC)
+  mpss: map: mode 2 skips 001e (capabilities unqueried)
+  mpss: map: L1=P1 L2=P2
+  mpss: map: L1 card 1 apps 2 USIM0 state 7 aidLen 16
+  mpss: map: L2 card 1 apps 3 USIM0 state 7 aidLen 12
+  mpss: map: GW 0000/0100
+  mpss: map: requesting 21 (L1,L2) once
+  mpss: map: txn 7103 msg 0062 send 0
+  (then verified: the cell: line shows  mapStep 5 ... pair 21 GW 0000/0100 ... prov2 sent 1 result 0/0 nas2 bound 1)
+  mpss: nas: REGISTERED WITH A NETWORK, network YOTA (250-11); signal -76 dBm (LTE): 4 bars
+  mpss: wds: about to start the data session (IPv4, the default profile)
+  mpss: wds: THE DATA SESSION IS STARTED (handle 0x300ed0a0); its settings asked for
+  mpss: wds: THE DATA SESSION'S SETTINGS: address 10.166.17.195, gateway 10.166.17.196, netmask 255.255.255.248, DNS 10.205.171.77 10.205.171.68, MTU 1500
+  cell: the data session is UP: 10.166.17.195 (the modem's mask 255.255.255.248 and gateway 10.166.17.196; en1 is told /24 and router 10.166.17.1), DNS 10.205.171.77 10.205.171.68, MTU 1500
+  cell: DHCP discover answered with an offer / DHCP request answered with an acknowledgement: 10.166.17.195/255.255.255.0, router 10.166.17.1 ...
+  ... IPv4 Primary interface is en1 ...
+  mpss: nas sub2: supported messages: ... NAS 0x0045 IS ADVERTISED (byte 8, mask 0x20)
+  mpss: nas sub2: binding this client to subscription 2: result 0, error 0
+  mpss: nas sub2: SERVING SYSTEM: registration 1 (1 registered), CS 1, PS 1, selected network 2, network 250-11, RAT 8 -- REGISTERED ON THE SECOND LINE
+Traffic flowed (the user opened Safari at 15:05:45 UTC):
+  cell: so far 2588 packets to the modem, 3773 from it; dropped 5 out, 0 in; 0 not IPv4; ARP 3, DHCP 3; session DOWN; IPA: to the modem 2588 packets (309083 bytes, 0 dropped), from it 3773 (4599310 bytes), 0 to the LAN endpoint; errors 0/0/0; channels 2/2/2/2
+Then the modem died (15:05:39-45 UTC; mwatch +37560 ms; hakios "at 97 s"):
+  mpss: mwatch: +37560 ms: the modem's state 0x106 READY HANDOVER
+  mpss: mwatch: the modem wrote a crash reason: crash reason (item 421): ipa_ipfltr.c:2837:IPA Assert: pkt_hdr != NULL failed
+  mpss: 12: THE MODEM'S LAST WORDS (item 421, 256 bytes): "ipa_ipfltr.c:2837:IPA Assert: pkt_hdr != NULL failed"
+  mpss: mwatch: +42300 ms: the modem's state 0x107 READY HANDOVER FATAL
+  hakios: crash of the modem at 97 s: "ipa_ipfltr.c:2837:IPA Assert: pkt_hdr != NULL failed" (SIM in, slots asked 2 times, NAS 20); no service until the next boot
+  cell: the data session is down: 0.0.0.0 ...
+  mpss: mode: THE DATA SESSION IS STOPPED (the modem crashed; it was up, handle 0)
+  afterwards: cell: NAS reg 0 net "" mapStep 5 caps c pair 21 GW 0000/0100 cards 6 prov2 sent 1 result 0/0 nas2 bound 1 bind 0/0 reg 1 net ""
+- ipa55 watch: "ipa55: watch +34 s (0/0 faults): IPA irq 0x101008c (en 0, uc 0), aggr active 0; GSI status 0x1, type irq 0, glob 0, gsi 0, error log 0x2d010804; channels 2/2/2/2 (ours up); unowned irqs 0, last 0, MODEM'S EE1: status 0x1, type 0" — after the crash "MODEM'S EE1: status 0x1, type 0x8". No SMMU faults, no channel errors.
+- DPM/WDA earlier in the boot: "mpss: dpm: THE EMBEDDED DATA PORT IS OPEN"; "mpss: wda: THE DATA FORMAT IS SET: result 0 error 0; link layer 2 (2: raw IP), aggregation up 5 down 5 (5: QMAP)".
+- The phone slept between 14:59:16 and 15:05:36 (wall-clock gap; mwatch/hakios clocks only ran ~37 s / 97 s) — it woke when the user opened Safari, the page load went through (4.6 MB from the modem, 309 KB to it), then the modem asserted.
+- This crash text never appeared in any earlier log; the only earlier modem crash was ipa_hal.c:9232 "status == GSI_STATUS_SUCCESS" (live55).
+- plantrace: caller trace works now — 96x  hakios-cell: Preferences[295]: plantrace planItems caller /System/Library/PrivateFrameworks/SettingsCellularUI.framework/SettingsCellularUI +0x4de58 <redacted>  (plus one +0x7b554); embeddedPlanItems / specifiers callers not seen yet.
+
+### Questions — what next
+Q1. LTE data on YOTA finally works (pair 21, WDS on the primary subscription, 10.166.17.195, 4.6 MB in). It dies after the first page load with the modem assert ipa_ipfltr.c:2837 "IPA Assert: pkt_hdr != NULL failed". What is your read: is it from our IPA setup (ipa55 v5.5, QMAP aggregation 5/5, no ipfltr/route rules installed by us), from something the modem's ipa_ipfltr expects (rules, routing table, endpoint 2/24, UL/DL filters) or from the packets our side feeds it? What do we capture next (we only have the SMEM item 421 text; ipa55 watch registers; packet sizes)?
+Q2. Any change you want in the WDS/WDA/DPM sequence (aggregation off, different data format, UL checksum) before looking at IPA filters?
+Q3. Until that is fixed, anything to keep the modem from crashing (e.g. does the first big download trigger it)?
