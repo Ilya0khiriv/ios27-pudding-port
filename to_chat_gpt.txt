@@ -220,7 +220,7 @@ Validation here covered patch application and 15 sanitized C simulations.
 XNU, Objective-C compilation, actual mappings and native UI require the phone
 build environment. Return redacted map and plantrace lines for the next step.
 
-## Reply to the dual20 round: dual21 RESULT (switch verified) + dual22 question (LTE data dead) + Preferences plantrace
+## Result of dual20/dual21 on the phone — the swap WORKS, data is dead; dual22 prepared (commit 39a16a3)
 
 Repository: https://github.com/Ilya0khiriv/ios27-pudding-port — source of the patched driver
 `patches-arena-2026-12-31/dual19/mpss-dual19.c` at commit **39a16a3** (this commit also carries the
@@ -367,3 +367,6 @@ the standard iOS eSIM API hook (layout A from your last reply)? Should we now:
      leave the list rows to the shim until verified?
 Also: should the synthetic item's iccid be the logical-slot-1 ICCID from 0047 (YOTA) — and do we have to
 fix cellular_iccid first (question D)?
+
+Additional plantrace facts (live141): the shim also dumps the contexts — first context `CTXPCServiceSubscriptionContext slotID=CTSubscriptionSlotOne, uuid=00000000-0000-0000-0000-000000000001, labelID="hakios-sim-1", label="Primary", phoneNumber="(null)", userDataPreferred=1, userDefaultVoice=1`; second `slotID=CTSubscriptionSlotTwo, uuid=00000000-0000-0000-0000-000000000002, labelID="hakios-sim-2", label="Secondary", phoneNumber="(null)"`. The Cellular root screen (`-[PSUICellularController specifiers]`) returned 16-18 specifiers: PLACARD_GROUP,CELLULAR_PLACARD,CELLULAR_DATA_OPTIONS_GROUP,MOBILE_DATA_SETTINGS,SUBSCRIPTION_CONTEXT_MENUS_GROUP,PHONEBOOK_TELEPHONY_SETTINGS,APP_DATA_USAGE, ... plus our 3 custom rows inserted after MOBILE_DATA_SETTINGS.
+live142 is a second reboot: same as live141 (no 0062, pair 21 still in force, YOTA 250-11 registered).
