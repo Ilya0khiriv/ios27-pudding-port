@@ -50,7 +50,7 @@ Written 2026-12-31 ~23:45 local (UTC+5) when switching harness. Everything a new
     -netdev user,id=n0,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=n0 \
     -display none -serial file:/Users/ilya/igsi-work/vm/vm.log -pidfile /Users/ilya/igsi-work/vm/qemu.pid
   ```
-  (run in background; SSH comes up in a few seconds). Inside the VM (`/opt/work/ios27_mi17`):
+  (run detached from the tool process group — plain `nohup ... &` in a tool call gets killed when the call ends; use `python3 -c` with `subprocess.Popen(..., start_new_session=True)`; SSH comes up in a few seconds; verified 2027-01-03). Inside the VM (`/opt/work/ios27_mi17`):
   - working sources: `hyper-90a5447/components/cellular/cellular.m` (shim) and `hyper-90a5447/drivers/board/mpss.c` (modem driver). The kernel build reads `pudding-build-f5_b7peo/inputs/hyper/drivers/board/mpss.c` → **copy the patched mpss.c there too**.
   - kernel rebuild: `cd /opt/work/ios27_mi17 && python3 pudding_ufs_root.py --force` (prints `OK: mach.ufs-root-<name> … sha256: …`; log e.g. `/tmp/kernel-dualNN-build.log`). Needs `--force` because the receipt check only looks at the old kernel file hash.
   - rootfs (shim dylib) rebuild: `rm -f ios27/root26-darwin-dsu.stamp && cd /opt/work/ios27_mi17 && PUDDING_REDWOOD_ROUTE=0 bash ./dualboot_step4a_pack_usb.sh` → ends with `=== Step 4A pack OK …`.
