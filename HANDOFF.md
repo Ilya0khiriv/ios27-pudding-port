@@ -6,6 +6,13 @@ Written 2026-12-31 ~23:45 local (UTC+5) when switching harness. Everything a new
 
 **SIM first → then GPU (YUV video-layer lag) → then camera.** Do not jump ahead. (Memory topic `goal-order-sim-gpu-camera`.)
 
+## 0.0 Harness switch — 2027-01-03 ~00:30 (Qwen Code replaces Goose)
+
+- The user retired Goose and moved to **Qwen Code**; the Goose wake loop (`/Users/ilya/bin/goose-wake-loop.sh`, PID 53646) was stopped. Standing system prompt: `/Users/ilya/QWEN.md` (also `~/.qwen/QWEN.md` and repo `QWEN-SYSTEM-PROMPT.md`). Context auto-compaction is set to 60% (`context.autoCompactThreshold: 0.6` in `~/.qwen/settings.json`).
+- A durable Qwen cron loop runs every minute (`* * * * *`, job id `1qcomev3`).
+- ChatGPT is driven in the user's Chrome profile `/Users/ilya/.chrome-arena` with `--remote-debugging-port=9222` (Chrome 159 ignores the debug port on the default profile dir). `/private/tmp/gpt.mjs` works against it; the home page shows model **6.3 Astra Extra High**. Use the best model until quota defaults to a standard model — then still use it.
+- The phone was not connected at 2027-01-03 00:30 (no fastboot/adb device, no CDP Chrome, build VM down); waiting for the user to connect it.
+
 ## 0.1 Current state — 2027-01-01 ~17:50 (iOS restored, dual19 probe building)
 
 - **iOS 27.3 is booting again from a fresh 64 GB DSU on the phone** (the user had wiped it; HackiOS GSI was removed with `gsi_tool wipe`). Installed with
